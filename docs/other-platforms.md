@@ -68,6 +68,23 @@ against Fastly's hostcalls: the request from `body_downstream_get`, `uri_get` an
 `fastly_http_body` calls, and a store from Fastly's KV Store or none (a todo list in the memory of one instance is not shared). That is F# in the backend
 repository, and a decision about the store; this repository has nothing to run until it exists.
 
+## Accounts and keys (read 2026-11-29; nothing of it was used, there is no account)
+
+What the maintainer would create, and what a workflow would call it. The names come from the platforms' own documentation, found by a search on 2026-11-29; where the
+documentation names no variable, it is said. Nothing is needed before the module runs on the platform: today only Fastly takes a module of ours (the guest of
+`native/fastly`, measured in Viceroy); Spin, Akamai Functions and wasmCloud want a WASI HTTP component, which is the compiler's work first (roadmap item 3).
+
+| platform | what is created | name in a workflow | source |
+| --- | --- | --- | --- |
+| Fastly Compute | an API token that may create and activate service versions (the account's personal tokens) | `FASTLY_API_TOKEN`: the CLI reads it; `--token` wins over it, and it over the config file | [Fastly: building and publishing from CI](https://www.fastly.com/documentation/guides/integrations/ci) |
+| Akamai Functions (`spin aka`; Fermyon's Wasm Functions are this) | a personal access token: `spin aka login`, then `spin aka auth token create --name <name>` (30 days by default, `-e 90` longer); in CI `spin aka login --token …` and `spin aka deploy` | none is read by the CLI: the secret's name is free (the documentation uses `SPIN_AKA_ACCESS_TOKEN`) | [Akamai: deploy using GitHub Actions](https://techdocs.akamai.com/akamai-functions/docs/deploy-using-github-actions) |
+| Fermyon Cloud (older) | a personal access token (the action's input `fermyon_token`) | free | [fermyon/actions](https://github.com/fermyon/actions); whether the product is still the current one was not checked |
+| Wasmer Edge | an access token | `WASMER_TOKEN` (read by `wasmer deploy`; the flag is `--token`) | [Wasmer CLI](https://docs.wasmer.io/edge/cli); GC support of Wasmer was not found |
+| wasmCloud | no key of the platform; a registry for the component (ghcr.io: the workflow's `GITHUB_TOKEN` with `packages: write`) and a host that runs it | none | not checked against wasmCloud's documentation |
+| WasmEdge | nothing: it runs where it is installed | none | [WasmEdge GC](https://wasmedge.org/docs/start/wasmedge/extensions/gc) |
+
+Secrets are the maintainer's to set (Settings → Secrets and variables → Actions, as for Cloudflare, Vercel and Netlify in [deploy.md](deploy.md)); they are not handled in a chat.
+
 ## Order of work
 
 1. Done for Fastly's emulator: the engine takes GC, and an F# guest answers (above).
