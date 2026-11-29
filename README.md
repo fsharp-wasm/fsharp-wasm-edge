@@ -46,6 +46,10 @@ identical answers in 20 steps (unicode text, the patches decoded and applied to 
 | Netlify Edge Functions | the edge adapter under Deno, given a `Request` | Netlify's edge runtime is Deno; Netlify's bundler is not exercised by the matrix; **deployed, waits for its store** | Redis (Upstash), shared by the instances, survives a restart |
 | Netlify Functions | the function's handler, called in a Node 24 process | the handler contract; **deployed, waits for its store** | Redis (Upstash), shared by the instances, survives a restart |
 
+**WebAssembly-native platforms** (where the unit you deploy is a module, not JavaScript): [docs/other-platforms.md](docs/other-platforms.md). Measured 2026-11-29: Fastly's local
+emulator (Viceroy 0.22.0) runs WebAssembly GC, and [an F# guest](native/fastly/) answers HTTP there (`bash native/fastly/test.sh`). Not run: Fastly's servers, Spin, Akamai Functions,
+wasmCloud, WasmEdge, Wasmer; Ghost Todo itself is not ported to Fastly's ABI.
+
 Beyond the matrix, CI runs what the platforms' own tools say about the packages, without an account: `wrangler deploy --dry-run` for Cloudflare and
 `netlify build --offline` for Netlify (Vercel's CLI wants a token even for a local build, so that row is not checked).
 
