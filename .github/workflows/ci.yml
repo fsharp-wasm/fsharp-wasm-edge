@@ -30,7 +30,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: npm ci
       # Vercel and Netlify keep their state in Redis: the tests run on a real one
-      - run: sudo apt-get install -y --no-install-recommends redis-server
+      # the runner image's package index can be behind the mirror (a 404 for the version it lists): update it first
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends redis-server
       - name: The module is the one its provenance names
         run: node tools/fixture.mjs check
       - name: Persistence (the host, the module, the journal of the file store)
