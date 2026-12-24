@@ -68,7 +68,8 @@ const decoded = new WeakMap();          // an asset's bytes, decoded once
  */
 export function serveAsset(assets, request, basePath = "") {
   const path = request.method === "GET" ? pathBelow(basePath, request) : null;
-  const asset = path === null ? undefined : assets[path];
+  // an index.html answers for its directory, and under its own name too: a service worker that precaches the files of a site asks for both
+  const asset = path === null ? undefined : assets[path] ?? (path.endsWith("/index.html") ? assets[path.slice(0, -"index.html".length)] : undefined);
   if (!asset) return null;
   if (asset.redirect) return new Response(null, { status: 308, headers: { location: asset.redirect } });
   let body = asset.body;
