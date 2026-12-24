@@ -5,6 +5,8 @@ All notable changes to this repository are documented here (newest first).
 ## [Unreleased]
 
 ### Added
+- **`serveNode(handle, port)`** (`host/runtime/node.js`): node's http server in front of a web-standard handler, with a limit on the body (413). The Node adapter uses it, and applications that run
+  their own host (fsharp-wasm-logistic: one module per tenant) do not copy it (2026-12-24: persistence checks and the 29 platform checks of `node`, on Node 22).
 - **The canvas client is served below `/canvas/` on every platform** (`fixtures/canvas`, `fixtures/GhostTodoCanvas.provenance.json`): the second client of the Ghost Todo, written in F# with the widgets of
   fsharp-wasm-graphics and compiled to WebAssembly GC (197 KB, with its page and the runtime it loads), built by `bash build/build.sh --module canvas` in fsharp-wasm-backend. The page of the first client links to it, and
   both are clients of one server: what one does, the other shows (checked in a browser in the backend's CI). The host core serves binary assets (`{ type, base64 }`, decoded once) and redirects
