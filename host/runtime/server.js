@@ -17,7 +17,7 @@
 //             Workers, Vercel Edge).  The core tells them apart by the imports of the module.
 
 const BUILTINS = { builtins: ["js-string"] };
-const MAX_BODY = 1 << 20;
+export const MAX_BODY = 1 << 20;
 // A request that lost its commit against another writer runs again over what the winner wrote.  Each attempt loses only to a writer that won, so the instances make progress together;
 // the wait is random so that they do not collide again in step.  Twelve attempts hold a burst of that many writers on one state; beyond that the answer is 503 and a retry.
 const ATTEMPTS = 12;
