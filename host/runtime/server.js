@@ -17,7 +17,7 @@
 //             Workers, Vercel Edge).  The core tells them apart by the imports of the module.
 
 const BUILTINS = { builtins: ["js-string"] };
-const MAX_BODY = 1 << 20;
+export const MAX_BODY = 1 << 20;
 // A request that lost its commit against another writer runs again over what the winner wrote.  Each attempt loses only to a writer that won, so the instances make progress together;
 // the wait is random so that they do not collide again in step.  Twelve attempts hold a burst of that many writers on one state; beyond that the answer is 503 and a retry.
 const ATTEMPTS = 12;
@@ -68,7 +68,8 @@ const decoded = new WeakMap();          // an asset's bytes, decoded once
  */
 export function serveAsset(assets, request, basePath = "") {
   const path = request.method === "GET" ? pathBelow(basePath, request) : null;
-  const asset = path === null ? undefined : assets[path];
+  // an index.html answers for its directory, and under its own name too: a service worker that precaches the files of a site asks for both
+  const asset = path === null ? undefined : assets[path] ?? (path.endsWith("/index.html") ? assets[path.slice(0, -"index.html".length)] : undefined);
   if (!asset) return null;
   if (asset.redirect) return new Response(null, { status: 308, headers: { location: asset.redirect } });
   let body = asset.body;

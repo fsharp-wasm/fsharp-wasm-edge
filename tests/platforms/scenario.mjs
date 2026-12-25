@@ -31,6 +31,9 @@ export async function runScenario(send, { host }) {
   // ── the canvas client, the second client of this API, is served beside it: its page, its module (WebAssembly) and the runtime it loads
   r = await send("GET", "canvas/");
   check("the canvas client's page is served", r.status === 200 && r.type.includes("text/html") && r.text.includes("GhostTodoCanvas.wasm"), `${r.status} ${r.type}`);
+  // a service worker precaches a site file by file, so the page answers under its own name as well
+  r = await send("GET", "canvas/index.html");
+  check("an index.html is served under its own name too", r.status === 200 && r.text.includes("GhostTodoCanvas.wasm"), `${r.status}`);
   r = await send("GET", "canvas/GhostTodoCanvas.wasm");
   check("its module is served as WebAssembly", r.status === 200 && r.type === "application/wasm" && r.bytes.length > 100000 && [0, 0x61, 0x73, 0x6d].every((b, i) => r.bytes[i] === b), `${r.status} ${r.type} ${r.bytes?.length}`);
   r = await send("GET", "canvas/runtime/boot.js");
