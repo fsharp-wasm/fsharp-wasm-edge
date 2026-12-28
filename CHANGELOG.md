@@ -5,6 +5,8 @@ All notable changes to this repository are documented here (newest first).
 ## [Unreleased]
 
 ### Added
+- **Blobs** (2026-12-28): what is too large for a module's state is kept beside it. A module answers `x-blob: put <key>` or `x-blob: get <key>` and the host stores the request's body or answers with what it
+  stored; `createServer({ …, blobs })` with `memoryBlobs`, `fileBlobs` or `durableObjectBlobs` of `stores.js`. A Durable Object's start no longer lists what is a blob. First user: the documents of fsharp-wasm-teach.
 - **`serveNode(handle, port)`** (`host/runtime/node.js`): node's http server in front of a web-standard handler, with a limit on the body (413). The Node adapter uses it, and applications that run
   their own host (fsharp-wasm-logistic: one module per tenant) do not copy it (2026-12-24: persistence checks and the 29 platform checks of `node`, on Node 22).
 - **The canvas client is served below `/canvas/` on every platform** (`fixtures/canvas`, `fixtures/GhostTodoCanvas.provenance.json`): the second client of the Ghost Todo, written in F# with the widgets of

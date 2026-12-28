@@ -18,6 +18,8 @@
 
 const BUILTINS = { builtins: ["js-string"] };
 export const MAX_BODY = 1 << 20;
+/** The response header by which a module has the host store or hand out a blob; it does not reach the client. */
+export const BLOB_HEADER = "x-blob";
 // A request that lost its commit against another writer runs again over what the winner wrote.  Each attempt loses only to a writer that won, so the instances make progress together;
 // the wait is random so that they do not collide again in step.  Twelve attempts hold a burst of that many writers on one state; beyond that the answer is 503 and a retry.
 const ATTEMPTS = 12;
@@ -88,8 +90,10 @@ export function serveAsset(assets, request, basePath = "") {
  * @param {string}  [options.basePath] the module is mounted below this path ("/fn"); the module and the assets see the rest
  * @param {boolean} [options.reload]   reload the state from the store before every request (a stateless platform whose instances share it)
  * @param {Record<string, {type: string, body: string}>} [options.assets]  files served before the module is asked (GET only)
+ * @param {object}  [options.blobs]  a blob store of stores.js, for a module that answers with `x-blob: put <key>` (the body of the request is stored under the key) or
+ *                                   `x-blob: get <key>` (the blob is the body of the answer; 404 when there is none).  Without one such an answer is 501
  */
-export function createServer({ module, hostName, store, reload = false, assets = {}, basePath = "" }) {
+export function createServer({ module, hostName, store, reload = false, assets = {}, basePath = "", blobs }) {
   const compiled = compileModule(module);
   let current = null;
   const log = (m) => console.log(`[${hostName}] ${m}`);
@@ -261,6 +265,18 @@ export function createServer({ module, hostName, store, reload = false, assets =
     if (!outcome) return refused(503, "the state is being changed by other requests faster than this one could follow: try again");
     const done = outcome.result;
     if (done.idle) scheduleIdle();
+    const directive = done.responseHeaders.findIndex(([name]) => name === BLOB_HEADER);
+    if (directive >= 0) {
+      const [[, value]] = done.responseHeaders.splice(directive, 1);
+      const [verb, key] = value.split(" ");
+      if (!blobs) return refused(501, "this server keeps no files");
+      if (verb === "put") await blobs.put(key, text);
+      else {
+        const found = await blobs.get(key);
+        if (found === undefined) return refused(404, "no such file");
+        done.payload = found;
+      }
+    }
     const empty = done.status === 204 || done.status === 304 || request.method === "HEAD";
     const response = new Response(empty ? null : done.payload, { status: done.status });
     // a name once, except those that may repeat

@@ -114,7 +114,8 @@ export function denoKvStore(kv, prefix = "default") {
 /** Durable Object storage (Cloudflare): `storage` is the DurableObjectStorage of the object. */
 export function durableObjectStore(storage) {
   return cachedStore({
-    read: async () => Object.fromEntries(await storage.list()),
+    // the blobs are not part of the state: a start does not load them ("blob;" is the first key after the last "blob:…")
+    read: async () => Object.fromEntries([...(await storage.list({ end: "blob:" })), ...(await storage.list({ start: "blob;" }))]),
     write: async (puts, deletes) => {
       for (const group of groups(Object.entries(puts), 128)) await storage.put(Object.fromEntries(group));
       for (const group of groups(deletes, 128)) await storage.delete(group);
@@ -229,3 +230,31 @@ export function upstashShared({ url, token, namespace = "main", ttl = 0, timeout
     },
   };
 }
+
+// Blobs: what is too large to be part of a module's state (the files of an application, sealed by the client).  A module never holds them: it says which one a request
+// stores or asks for (server.js), and the host moves the bytes.  `{ get(key): Promise<string | undefined>, put(key, value): Promise<void> }`
+
+/** Memory only, as `memoryStore`. */
+export function memoryBlobs() {
+  const blobs = new Map();
+  return { get: async (key) => blobs.get(key), put: async (key, value) => void blobs.set(key, value) };
+}
+
+/** One file for each blob below `dir` (Node, Bun): `fs` is `node:fs/promises`.  Written to a file of its own first, then moved into place. */
+export function fileBlobs(dir, fs) {
+  // the name says nothing about a path, whatever the key is
+  const file = (key) => `${dir}/${[...new TextEncoder().encode(key)].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  return {
+    async get(key) {
+      try { return await fs.readFile(file(key), "utf8"); } catch (e) { if (e.code !== "ENOENT") throw e; return undefined; }
+    },
+    async put(key, value) {
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(`${file(key)}.tmp`, value);
+      await fs.rename(`${file(key)}.tmp`, file(key));
+    },
+  };
+}
+
+/** Durable Object storage, beside the state of `durableObjectStore` over the same object (a value of an SQLite-backed object holds 2 MB). */
+export const durableObjectBlobs = (storage) => ({ get: (key) => storage.get(`blob:${key}`), put: (key, value) => storage.put(`blob:${key}`, value) });

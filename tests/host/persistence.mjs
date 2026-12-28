@@ -79,6 +79,32 @@ check("… and serves the patches of the last versions without a resync", Array.
   check(`a Durable Object gets at most 128 keys a call (${calls.map((c) => c.join(" ")).join(", ")})`, calls.length >= 6 && calls.every(([, n]) => n <= 128) && calls.filter((c) => c[0] === "put").reduce((n, c) => n + c[1], 0) === 300 && calls.filter((c) => c[0] === "delete").reduce((n, c) => n + c[1], 0) === 300);
 }
 
+// ---- blobs are kept beside the state and are no part of it -------------------------------------------------------------------------------------------------------------
+{
+  const { durableObjectStore, durableObjectBlobs, fileBlobs, memoryBlobs } = await import("../../host/runtime/stores.js");
+  // a storage that answers `list` as a Durable Object does: keys from `start` (included) to `end` (excluded)
+  const map = new Map();
+  const storage = {
+    list: async ({ start = "", end } = {}) => new Map([...map].filter(([k]) => k >= start && (end === undefined || k < end))),
+    get: async (k) => map.get(k),
+    put: async (k, v) => { if (typeof k === "string") map.set(k, v); else for (const [a, b] of Object.entries(k)) map.set(a, b); },
+    delete: async (ks) => ks.forEach((k) => map.delete(k)),
+  };
+  const blobsDir = await mkdtemp(join(tmpdir(), "ghost-blobs-"));
+  for (const [name, blobs] of [["memory", memoryBlobs()], ["file", fileBlobs(join(blobsDir, "blobs"), fsp)], ["Durable Object", durableObjectBlobs(storage)]]) {
+    const before = await blobs.get("f/a/../b");
+    await blobs.put("f/a/../b", "Grüße €");
+    await blobs.put("f/a/../b", "Grüße € again");
+    check(`${name}: a blob is what was last put under its key, and a key is never a path`, before === undefined && (await blobs.get("f/a/../b")) === "Grüße € again" && (await blobs.get("f/a/b")) === undefined);
+  }
+  await rm(blobsDir, { recursive: true, force: true });
+  map.set("a", "before");
+  map.set("z", "after");
+  const state = durableObjectStore(storage);
+  await state.load();
+  check("a start of a Durable Object loads the state and no blob", state.get("a") === "before" && state.get("z") === "after" && state.get("blob:f/a/../b") === undefined);
+}
+
 // ---- the file store is a journal ----------------------------------------------------------------------------------------------------------------------------------------
 const dir = await mkdtemp(join(tmpdir(), "ghost-journal-"));
 try {
