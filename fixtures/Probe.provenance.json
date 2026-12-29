@@ -1,15 +1,15 @@
 {
   "module": "Probe.wasm",
-  "bytes": 40006,
-  "sha256": "580de85a8b88017d0345dcce82c74ca0b3bb2c4329cb08643de691b4864ba384",
+  "bytes": 40943,
+  "sha256": "094dc24970bf1ab01d0722b479ce0d39d464d469e6019f7d7672a387d314940a",
   "stringAbi": "exports",
   "names": "stripped",
-  "imports": 18,
+  "imports": 19,
   "exports": 15,
   "builtFrom": {
     "source": {
       "repository": "fsharp-wasm/fsharp-wasm-backend",
-      "commit": "29ad79f09a35263bf25533f6096443e42428c362",
+      "commit": "14014760fc2ea46d120172d1772dd84ceb7755ab",
       "path": "demos/probe"
     },
     "compiler": {
@@ -21,5 +21,5 @@
       "commit": "d109c14436c7e21bdba9ae73ed6db74cf8445089"
     }
   },
-  "recorded": "2026-12-29T02:40:01.141Z"
+  "recorded": "2026-12-29T03:59:32.045Z"
 }

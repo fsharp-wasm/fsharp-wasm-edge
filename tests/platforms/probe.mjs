@@ -1,9 +1,9 @@
-// What a module can ask of its host beyond the request and the store — requests of its own and random bytes — checked the same way on every platform,
+// What a module can ask of its host beyond the request and the store — requests of its own, random bytes, signatures — checked the same way on every platform,
 // and the answers compared.  The module is demos/probe of fsharp-wasm-backend, packaged into a directory of its own: dist/platforms is what gets deployed.
 //   node tests/platforms/probe.mjs [platform …]          PROBE_WASM names another module than fixtures/Probe.wasm
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,9 @@ const dir = await mkdtemp(join(tmpdir(), "probe-platforms-"));
 process.env.PLATFORMS_DIR = join(dir, "packages");
 execFileSync(process.execPath, [join(root, "build/package.mjs")], { stdio: "inherit", env: { ...process.env, GHOST_WASM: process.env.PROBE_WASM ?? join(root, "fixtures/Probe.wasm") } });
 const { targets } = await import("./targets.mjs");             // after PLATFORMS_DIR is set
+
+// RFC 7515, A.2 (RS256) and A.3 (ES256): the public key, what was signed, the signature
+const published = JSON.parse(await readFile(new URL("./jose-vectors.json", import.meta.url)));
 
 const only = process.argv.slice(2);
 const selected = targets.filter((t) => !only.length || only.includes(t.name));
@@ -48,6 +51,12 @@ async function scenario(send, upstream) {
   check("random bytes: 32 of them, another 32 the next time", /^[0-9a-f]{64}$/.test(first.text) && /^[0-9a-f]{64}$/.test(second.text) && first.text !== second.text, `${first.text} ${second.text}`);
   upstream.release();
   await slow;
+  for (const { algorithm, jwk, signed, signature } of published) {
+    const ask = (name, text, expected) => step(name, "verify", [algorithm, JSON.stringify(jwk), text, signature], (status, answer) => status === 200 && answer === expected);
+    await ask(`${algorithm}: the published signature holds`, signed, "true");
+    await ask(`${algorithm}: not over a changed text`, `${signed}A`, "false");
+  }
+  await step("an algorithm the host does not know", "verify", ["HS256", "{}", "a.b", "c2ln"], is("unreachable"));
   await step("more requests than one exchange may send", "in-turn", Array.from({ length: 17 }, () => upstream.url("/echo/n")), (status) => status === 502);
   return { checks, transcript, count: 6 };
 }

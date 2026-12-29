@@ -5,6 +5,8 @@ All notable changes to this repository are documented here (newest first).
 ## [Unreleased]
 
 ### Added
+- **A module can have a signature checked** (2026-12-29, fsharp-wasm-auth#1): the import `verify` (RS256, ES256; a public key as a JWK), done by the platform's Web Crypto and answered through `resume`.
+  `tests/platforms/probe.mjs` has 15 checks now, the published examples of RFC 7515 among them.
 - **A module can call out, and has random bytes** (2026-12-29, fsharp-wasm-backend#16): the imports `send`, `netStatus`, `netBody` and `randomHex`. The host sends once the call has returned and brings the
   answer back through the module's `resume` export; other requests run meanwhile. `createServer({ outbound, timeout })`; 16 requests an exchange, 10 s and 1 MiB each, no redirect followed.
   `fixtures/Probe.wasm` (`demos/probe` of the backend), `tests/platforms/probe.mjs` (10 checks on each of the 8 targets, identical answers) and `tests/host/outbound.mjs` (6). A module that imports

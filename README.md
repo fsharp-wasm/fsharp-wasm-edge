@@ -36,7 +36,7 @@ identical answers in 20 steps (unicode text, the patches decoded and applied to 
 404 / 405 / 400, CORS, the page, and the canvas client below `/canvas/`: its page, its WebAssembly module and its runtime). Where a platform has storage, the state survives a restart.
 
 `node tests/platforms/probe.mjs` does the same for **what a module asks beyond the request and the store**: requests of its own (in turn, at once, a redirect that is not followed, nobody there, only
-http, the limit per exchange), other requests served while one waits, and random bytes. 10 checks on each of the 8 targets, identical answers, the state survives a restart (2026-12-29, locally; none of
+http, the limit per exchange), other requests served while one waits, random bytes, and RS256 / ES256 signatures (the examples of RFC 7515, through the platform's Web Crypto). 15 checks on each of the 8 targets, identical answers, the state survives a restart (2026-12-29, locally; none of
 this is deployed). `tests/host/outbound.mjs` checks the core: `outbound`, `timeout`, the size limit, a header with a line break, and a turn that lost its write to another instance.
 
 | platform | what runs here | how real | state |
@@ -78,7 +78,7 @@ with WebAssembly GC. `tools/fixture.mjs` refuses a module that imports the built
 | `build/` | `package.mjs` lays out `dist/platforms/<name>/` for each platform from a module; `assets.mjs` generates the page |
 | `fixtures/` | `GhostTodo.wasm` and `Probe.wasm` with their `*.provenance.json`: the modules the tests run, with the revisions of the source, the compiler and the base library each was built from. `canvas/` and `GhostTodoCanvas.provenance.json`: the second client of the same API, written in F# with widgets and drawn onto a canvas (page, module, runtime), served by every platform at `/canvas/`; built from fsharp-wasm-backend (`bash build/build.sh --module canvas`) |
 | `bench/` | the benchmark: the module against hand-written JavaScript and Hono on Node, Bun and workerd, with the numbers and what they mean ([bench/README.md](bench/README.md)) |
-| `tests/platforms` | the matrix (`run.mjs`; `probe.mjs` for outbound requests and random bytes) and the live runner (`live.mjs`: the same checks against deployments) |
+| `tests/platforms` | the matrix (`run.mjs`; `probe.mjs` for outbound requests, random bytes and signatures) and the live runner (`live.mjs`: the same checks against deployments) |
 | `tools/fixture.mjs` | `set` records a new server module with its provenance, `set-canvas` the canvas client, `check` verifies the checked-in ones (the canvas client must not import the host binding of the server) |
 | `.github/workflows` | `ci.yml` (lint, matrix, package checks), `deploy.yml` (the CI artifact to Cloudflare, Vercel and Netlify, then the live check) |
 | `docs/` | [deploy.md](docs/deploy.md), [platforms.md](docs/platforms.md), [roadmap.md](docs/roadmap.md), [spikes/wit-glue](docs/spikes/wit-glue/README.md) (a WasmGC module as a WIT component) |
