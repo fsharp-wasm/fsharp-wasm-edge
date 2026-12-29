@@ -1,0 +1,35 @@
+{
+  "name": "@fsharp-wasm/edge",
+  "version": "0.0.0",
+  "description": "The host that runs a WebAssembly GC module (compiled by fsharp-wasm, built on FSharp.Wasm.Server) as an HTTP handler on any platform that speaks Request and Response: the core, the stores and the Node server",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    "./server": "./runtime/server.js",
+    "./stores": "./runtime/stores.js",
+    "./node": "./runtime/node.js",
+    "./shared": "./runtime/shared.js",
+    "./assets": "./runtime/assets.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "runtime",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fsharp-wasm/fsharp-wasm-edge.git"
+  },
+  "homepage": "https://github.com/fsharp-wasm/fsharp-wasm-edge#readme",
+  "bugs": {
+    "url": "https://github.com/fsharp-wasm/fsharp-wasm-edge/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
