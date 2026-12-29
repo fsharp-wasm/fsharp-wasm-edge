@@ -1,0 +1,86 @@
+// What a module can ask of its host beyond the request and the store — requests of its own and random bytes — checked the same way on every platform,
+// and the answers compared.  The module is demos/probe of fsharp-wasm-backend, packaged into a directory of its own: dist/platforms is what gets deployed.
+//   node tests/platforms/probe.mjs [platform …]          PROBE_WASM names another module than fixtures/Probe.wasm
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { report } from "./report.mjs";
+import { startUpstash } from "./upstash.mjs";
+import { startUpstream } from "./upstream.mjs";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const dir = await mkdtemp(join(tmpdir(), "probe-platforms-"));
+process.env.PLATFORMS_DIR = join(dir, "packages");
+execFileSync(process.execPath, [join(root, "build/package.mjs")], { stdio: "inherit", env: { ...process.env, GHOST_WASM: process.env.PROBE_WASM ?? join(root, "fixtures/Probe.wasm") } });
+const { targets } = await import("./targets.mjs");             // after PLATFORMS_DIR is set
+
+const only = process.argv.slice(2);
+const selected = targets.filter((t) => !only.length || only.includes(t.name));
+if (!selected.length) { console.error(`no such platform; known: ${targets.map((t) => t.name).join(" ")}`); process.exit(2); }
+
+async function scenario(send, upstream) {
+  const checks = [], transcript = [];
+  const check = (name, ok, extra = "") => checks.push({ name, ok, extra: ok ? "" : String(extra).slice(0, 200) });
+  const step = async (name, path, urls, expected) => {
+    const r = await send("POST", path, { body: urls.join("\n"), headers: { "content-type": "text/plain" } });
+    const text = r.text.replace(/^unreachable .*$/gm, "unreachable");          // the reason is the platform's own words
+    transcript.push([name, r.status, r.status === 200 ? text : ""]);
+    check(name, expected(r.status, text), `${r.status} ${r.text}`);
+  };
+  const echoed = (name) => `200 POST /${name} yes ping`;
+  const is = (...lines) => (status, text) => status === 200 && text === lines.join("\n");
+
+  await step("requests in turn, each answer reaching the module", "in-turn", [upstream.url("/echo/a"), upstream.url("/echo/b")], is("1", echoed("echo/a"), echoed("echo/b")));
+  await step("requests at once", "at-once", [upstream.url("/meet/a"), upstream.url("/meet/b")], is("2", echoed("meet/a"), echoed("meet/b")));
+  const stolen = upstream.hits.filter((p) => p === "/stolen").length;
+  await step("a redirect is an answer, not followed", "in-turn", [upstream.url("/redirect")], is("3", "302 "));
+  check("the address a redirect names got nothing", upstream.hits.filter((p) => p === "/stolen").length === stolen);
+  await step("nobody there", "in-turn", ["http://127.0.0.1:9/"], is("4", "unreachable"));
+  await step("only http leaves a module", "in-turn", ["file:///etc/hostname"], is("5", "unreachable"));
+
+  const slow = step("an answer that takes its time", "in-turn", [upstream.url("/hold")], is("6", echoed("hold")));
+  await upstream.held();
+  const [first, second] = [await send("GET", "random"), await send("GET", "random")];
+  check("other requests are served while one waits", first.status === 200, first.status);
+  check("random bytes: 32 of them, another 32 the next time", /^[0-9a-f]{64}$/.test(first.text) && /^[0-9a-f]{64}$/.test(second.text) && first.text !== second.text, `${first.text} ${second.text}`);
+  upstream.release();
+  await slow;
+  await step("more requests than one exchange may send", "in-turn", Array.from({ length: 17 }, () => upstream.url("/echo/n")), (status) => status === 502);
+  return { checks, transcript, count: 6 };
+}
+
+const upstream = await startUpstream();
+const upstash = selected.some((t) => t.shared) ? await startUpstash() : null;
+const state = { dir, upstash };
+const room = randomBytes(4).toString("hex");
+const results = [];
+for (const target of selected) {
+  const t0 = Date.now();
+  const outcome = { name: target.name, kind: target.kind, host: target.host };
+  const roomed = ({ send }) => (target.shared ? (method, path, init) => send(method, `${path}?room=probe-${target.name}-${room}`, init) : send);
+  try {
+    if (target.shared && !upstash) throw new Error("this platform keeps its state in Redis, and there is no redis-server here (apt install redis-server, or $REDIS_SERVER)");
+    let run = await target.start(state);
+    const { count, ...result } = await scenario(roomed(run), upstream);
+    Object.assign(outcome, result);
+    if (target.persistent) {
+      await run.stop();                                             // a restart: what a continuation stored must come back
+      run = await target.start(state);
+      const after = await roomed(run)("POST", "in-turn", { body: upstream.url("/echo/z") });
+      outcome.persisted = after.text.startsWith(`${count + 1}\n`);          // the refused exchange had no answer: it stored nothing
+    }
+    await run.stop();
+  } catch (e) {
+    outcome.error = String(e?.stack ?? e).split("\n").slice(0, 8).join("\n");
+  }
+  outcome.seconds = ((Date.now() - t0) / 1000).toFixed(1);
+  results.push(outcome);
+}
+await upstream.close();
+await upstash?.stop();
+await rm(dir, { recursive: true, force: true });
+
+process.exit(report(results) ? 1 : 0);

@@ -58,5 +58,13 @@ node dist/platforms/node/index.mjs           # PORT, STATE_FILE (Node 22+ for We
 ## Writing another module
 
 `FSharp.Wasm.Server` (in [fsharp-wasm-backend](https://github.com/fsharp-wasm/fsharp-wasm-backend)) gives the handler its request and takes its response (`Host.run`), and the store (`Host.store`). Export `handle`
-(and `reset` if the state may have to be read again); build with `WASMGC_STRING_ABI=exports`; give `build/package.mjs` the module (`GHOST_WASM=<path>`; the default is `fixtures/GhostTodo.wasm`), or
+(and `reset` if the state may have to be read again).
+
+A module that calls out takes `Host.serve` (the handler replies when it is ready), sends with `Host.send` and exports `resume` and `forget`; `Host.random` gives bytes of the platform's generator.
+`demos/probe` in the backend is the smallest example. What holds on every platform: one exchange sends at most 16 requests; one takes at most 10 s (`createServer({ timeout })`) and answers at most
+1 MiB; a redirect is handed to the module, not followed; only `http` and `https` leave. A continuation runs again when the write of its turn lost against another instance, and what is sent by the turn
+that replies does not leave. The module decides where its requests go: an application that lets a user name the address restricts it with `createServer({ outbound })` (nothing here blocks private
+addresses).
+
+Build with `WASMGC_STRING_ABI=exports`; give `build/package.mjs` the module (`GHOST_WASM=<path>`; the default is `fixtures/GhostTodo.wasm`), or
 call `createServer({ module, hostName, store, assets })` from `host/runtime/server.js` yourself.

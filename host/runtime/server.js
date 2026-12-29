@@ -2,11 +2,13 @@
 // platform that speaks web-standard Request and Response: Cloudflare Workers, Vercel, Netlify, Deno, Bun, Node.
 //
 //   const server = createServer({ module, hostName: "deno", store });      // module: a WebAssembly.Module or the bytes
-//   const response = await server.fetch(request);                          // one request at a time, in order
+//   const response = await server.fetch(request);                          // one call of the module at a time, in order
 //
 // What a module may do is what its imports say (FSharp.Wasm.Server.HostImports): read the request, write the response, read and
-// write a small key-value store, ask where it runs.  It is synchronous — it cannot wait for a network call — which is why the
-// core reads the body and loads the store before the call and flushes the store after it.
+// write a small key-value store, send requests of its own, draw random bytes, ask where it runs.  It is synchronous — it cannot
+// wait for a network call — which is why the core reads the body and loads the store before the call and flushes the store after
+// it, and why a request of the module is sent after the call has returned: the answer comes back through the export `resume`,
+// and other requests are served in between.
 //
 // Strings cross the boundary in one of two ways, chosen when the module is compiled (WASMGC_STRING_ABI):
 //   builtins  the JS String Builtins (`wasm:js-string`): JS strings, no glue; the engine must compile the module with
@@ -17,7 +19,11 @@
 //             Workers, Vercel Edge).  The core tells them apart by the imports of the module.
 
 const BUILTINS = { builtins: ["js-string"] };
-const MAX_BODY = 1 << 20;
+export const MAX_BODY = 1 << 20;
+/** How many requests of its own a module may send for one incoming request. */
+export const MAX_SENDS = 16;
+/** The response header by which a module has the host store or hand out a blob; it does not reach the client. */
+export const BLOB_HEADER = "x-blob";
 // A request that lost its commit against another writer runs again over what the winner wrote.  Each attempt loses only to a writer that won, so the instances make progress together;
 // the wait is random so that they do not collide again in step.  Twelve attempts hold a burst of that many writers on one state; beyond that the answer is 503 and a retry.
 const ATTEMPTS = 12;
@@ -47,8 +53,42 @@ export const compileModule = (source) => {
 };
 
 // which host functions take strings, and which return one (the Exports ABI converts exactly these)
-const STRING_ARGS = { resHeader: [0, 1], resText: [0], storeGet: [0], storePut: [0, 1], storeDelete: [0], log: [0] };
-const STRING_RESULTS = new Set(["reqMethod", "reqPath", "reqQuery", "reqHeaders", "reqBody", "storeGet", "hostName"]);
+const STRING_ARGS = { resHeader: [0, 1], resText: [0], storeGet: [0], storePut: [0, 1], storeDelete: [0], log: [0], send: [1, 2, 3, 4] };
+const STRING_RESULTS = new Set(["reqMethod", "reqPath", "reqQuery", "reqHeaders", "reqBody", "storeGet", "hostName", "netBody", "randomHex"]);
+
+// the platform's fetch, called as a function of its own (a Worker refuses it as a method of something else)
+const platformFetch = (url, init) => fetch(url, init);
+
+/** The text of a response of at most `max` bytes; a longer one is not read to its end. */
+async function textUpTo(response, max) {
+  if (!response.body) return "";
+  const decoder = new TextDecoder();
+  let text = "", size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > max) throw new Error("the answer is too large");
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
+/** What became of a request a module sent: `{ status, body }`; status 0 and the reason when nobody answered. */
+async function answerTo(outbound, { verb, url, headers, body }, timeout) {
+  try {
+    if (!/^https?:/i.test(url)) throw new Error("only http and https leave a module");
+    const lines = headers === "" ? [] : headers.split("\n");
+    const response = await outbound(url, {
+      method: verb,
+      headers: Array.from({ length: lines.length >> 1 }, (_, i) => [lines[2 * i], lines[2 * i + 1]]),
+      body: body === "" || verb === "GET" || verb === "HEAD" ? undefined : body,
+      redirect: "manual",                                   // a secret in a header or in the body does not follow one
+      signal: AbortSignal.timeout(timeout),
+    });
+    return { status: response.status, body: await textUpTo(response, MAX_BODY) };
+  } catch (e) {
+    return { status: 0, body: String(e?.message ?? e) };
+  }
+}
 
 /** The path of a request below `basePath` ("" = at the root; "/fn" = under /fn), or null when it is not below it. */
 export function pathBelow(basePath, request) {
@@ -68,7 +108,8 @@ const decoded = new WeakMap();          // an asset's bytes, decoded once
  */
 export function serveAsset(assets, request, basePath = "") {
   const path = request.method === "GET" ? pathBelow(basePath, request) : null;
-  const asset = path === null ? undefined : assets[path];
+  // an index.html answers for its directory, and under its own name too: a service worker that precaches the files of a site asks for both
+  const asset = path === null ? undefined : assets[path] ?? (path.endsWith("/index.html") ? assets[path.slice(0, -"index.html".length)] : undefined);
   if (!asset) return null;
   if (asset.redirect) return new Response(null, { status: 308, headers: { location: asset.redirect } });
   let body = asset.body;
@@ -87,8 +128,13 @@ export function serveAsset(assets, request, basePath = "") {
  * @param {string}  [options.basePath] the module is mounted below this path ("/fn"); the module and the assets see the rest
  * @param {boolean} [options.reload]   reload the state from the store before every request (a stateless platform whose instances share it)
  * @param {Record<string, {type: string, body: string}>} [options.assets]  files served before the module is asked (GET only)
+ * @param {object}  [options.blobs]  a blob store of stores.js, for a module that answers with `x-blob: put <key>` (the body of the request is stored under the key) or
+ *                                   `x-blob: get <key>` (the blob is the body of the answer; 404 when there is none).  Without one such an answer is 501
+ * @param {(url: string, init: object) => Promise<Response>} [options.outbound]  what carries the requests the module sends; default the platform's `fetch`.  A deployment
+ *                                   that restricts where its module may go passes one that does
+ * @param {number}  [options.timeout]  milliseconds one such request may take
  */
-export function createServer({ module, hostName, store, reload = false, assets = {}, basePath = "" }) {
+export function createServer({ module, hostName, store, reload = false, assets = {}, basePath = "", blobs, outbound = platformFetch, timeout = 10_000 }) {
   const compiled = compileModule(module);
   let current = null;
   const log = (m) => console.log(`[${hostName}] ${m}`);
@@ -100,7 +146,7 @@ export function createServer({ module, hostName, store, reload = false, assets =
     reqQuery: () => current.query,
     reqHeaders: () => current.headers,
     reqBody: () => current.body,
-    resStatus: (code) => { current.status = code; },
+    resStatus: (code) => { current.status = code; current.responded = true; },
     resHeader: (name, value) => { current.responseHeaders.push([name, value]); },
     resText: (text) => { current.payload = text; },
     resBytesBegin: (length) => { current.bytes = new Uint8Array(length); current.position = 0; },
@@ -112,6 +158,15 @@ export function createServer({ module, hostName, store, reload = false, assets =
     hostName: () => hostName,
     nowMs: () => Date.now(),
     log,
+    send: (id, verb, url, headers, body) => {
+      if (!current) throw new Error("a request can be sent from handle and resume, not from idle");
+      if (!ex.resume) throw new Error("the module sends requests but exports no resume");
+      current.issued.push(id);
+      current.sent.push({ id, verb, url, headers, body });
+    },
+    netStatus: () => current.answer.status,
+    netBody: () => current.answer.body,
+    randomHex: (count) => Array.from(crypto.getRandomValues(new Uint8Array(count)), (b) => b.toString(16).padStart(2, "0")).join(""),
     // the module asks to be called again (its `idle` export) once the response has gone out: work that need not make a request wait
     requestIdle: () => { current.idle = true; },
   };
@@ -230,41 +285,88 @@ export function createServer({ module, hostName, store, reload = false, assets =
 
   const refused = (status, text) => new Response(text, { status, headers: { "content-type": "text/plain; charset=utf-8", "retry-after": "1" } });
 
-  async function handle(request, path) {
-    const url = new URL(request.url);
-    const hasBody = request.method !== "GET" && request.method !== "HEAD";
-    const text = hasBody ? await request.text() : "";
-    if (text.length > MAX_BODY) return new Response("payload too large", { status: 413 });
-
-    const run = (exports) => {
-      current = {
-        method: request.method, path, query: url.search.replace(/^\?/, ""),
-        headers: [...request.headers].flat().join("\n"), body: text,
-        status: 200, responseHeaders: [], payload: "", bytes: null, position: 0, idle: false,
-      };
-      try {
-        exports.handle();
-        return current;
-      } finally {
-        current = null;
+  // the response a turn of the module gave, as the platform takes it (and the blob it asked to be stored or handed out)
+  async function answered(request, done, requestText) {
+    const directive = done.responseHeaders.findIndex(([name]) => name === BLOB_HEADER);
+    if (directive >= 0) {
+      const [[, value]] = done.responseHeaders.splice(directive, 1);
+      const [verb, key] = value.split(" ");
+      if (!blobs) return refused(501, "this server keeps no files");
+      if (verb === "put") await blobs.put(key, requestText);
+      else {
+        const found = await blobs.get(key);
+        if (found === undefined) return refused(404, "no such file");
+        done.payload = found;
       }
-    };
-    let outcome;
-    try {
-      outcome = await transact(run);
-    } catch (e) {
-      if (!e?.unavailable) throw e;
-      log(e.message);
-      return refused(503, e.message);
     }
-    if (!outcome) return refused(503, "the state is being changed by other requests faster than this one could follow: try again");
-    const done = outcome.result;
-    if (done.idle) scheduleIdle();
     const empty = done.status === 204 || done.status === 304 || request.method === "HEAD";
     const response = new Response(empty ? null : done.payload, { status: done.status });
     // a name once, except those that may repeat
     for (const [name, value] of done.responseHeaders) (name.toLowerCase() === "set-cookie" ? response.headers.append : response.headers.set).call(response.headers, name, value);
     return response;
+  }
+
+  // what the module reads of a request, or null when its body is too large
+  async function read(request, path) {
+    const hasBody = request.method !== "GET" && request.method !== "HEAD";
+    const body = hasBody ? await request.text() : "";
+    if (body.length > MAX_BODY) return null;
+    return { method: request.method, path, query: new URL(request.url).search.replace(/^\?/, ""), headers: [...request.headers].flat().join("\n"), body };
+  }
+
+  async function handle(request, path) {
+    let incoming;                   // read in the first turn, so that requests reach the module in the order they arrived
+    const issued = [];              // what this exchange sent, by number, the sends of a turn that lost its write included
+    const waiting = new Map();      // number -> the answer that is on its way
+    let sends = 0;
+
+    // One turn of the module, in the queue with the other requests: `enter` calls it (`handle`, or `resume` with an answer).  The result is the response when the module
+    // gave one, else the requests it wants sent.
+    const turn = (enter, answer) => serialized(async () => {
+      if (incoming === undefined) incoming = await read(request, path);
+      if (incoming === null) return { response: new Response("payload too large", { status: 413 }) };
+      const run = (exports) => {
+        current = { ...incoming, answer, issued, sent: [], status: 200, responseHeaders: [], payload: "", bytes: null, position: 0, idle: false, responded: false };
+        try {
+          enter(exports);
+          return current;
+        } finally {
+          current = null;
+        }
+      };
+      let outcome;
+      try {
+        outcome = await transact(run);
+      } catch (e) {
+        if (!e?.unavailable) throw e;
+        log(e.message);
+        return { response: refused(503, e.message) };
+      }
+      if (!outcome) return { response: refused(503, "the state is being changed by other requests faster than this one could follow: try again") };
+      const done = outcome.result;
+      if (done.idle) scheduleIdle();
+      if (!done.responded && issued.length) {
+        if (done.sent.length || waiting.size) return { send: done.sent };
+        return { response: refused(500, "the module gave no answer") };
+      }
+      if (done.sent.length) log(`${done.sent.length} request(s) not sent: the module had already replied`);
+      return { response: await answered(request, done, incoming.body) };
+    });
+
+    try {
+      let next = await turn((exports) => exports.handle());
+      while (!next.response) {
+        sends += next.send.length;
+        if (sends > MAX_SENDS) return refused(502, `the module sent more than ${MAX_SENDS} requests for one`);
+        for (const outgoing of next.send) waiting.set(outgoing.id, answerTo(outbound, outgoing, timeout).then((answer) => [outgoing.id, answer]));
+        const [id, answer] = await Promise.race(waiting.values());
+        waiting.delete(id);
+        next = await turn((exports) => exports.resume(id), answer);
+      }
+      return next.response;
+    } finally {
+      for (const id of issued) ex.forget?.(id);
+    }
   }
 
   return {
@@ -273,7 +375,7 @@ export function createServer({ module, hostName, store, reload = false, assets =
       const path = pathBelow(basePath, request);
       if (path === null) return Promise.resolve(new Response("not found", { status: 404 }));
       const asset = serveAsset(assets, request, basePath);
-      return asset ? Promise.resolve(asset) : serialized(() => handle(request, path));
+      return asset ? Promise.resolve(asset) : handle(request, path);
     },
     /** Resolves when every task that was queued has run, the `idle` calls the module asked for included: a platform that ends an instance after the response (`waitUntil`) waits for it. */
     async settled() {

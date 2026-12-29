@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const host = `${root}host/`;
-const out = `${root}dist/platforms/`;
+const out = `${process.env.PLATFORMS_DIR ?? `${root}dist/platforms`}/`;               // what CI uploads and deploys; a check with another module packages elsewhere
 const wasm = process.env.GHOST_WASM ?? `${root}fixtures/GhostTodo.wasm`;        // the module to package: the fixture, or one just built
 
 execFileSync(process.execPath, [`${root}build/assets.mjs`], { stdio: "inherit" });
@@ -44,7 +44,7 @@ for (const name of wanted) {
   const dir = `${out}${name}/`;
   await rm(dir, { recursive: true, force: true });
   await mkdir(`${dir}runtime`, { recursive: true });
-  for (const f of ["server.js", "stores.js", "assets.js", "shared.js"]) await cp(`${host}runtime/${f}`, `${dir}runtime/${f}`);
+  for (const f of ["server.js", "stores.js", "assets.js", "shared.js", "node.js"]) await cp(`${host}runtime/${f}`, `${dir}runtime/${f}`);
   await writeFile(`${dir}GhostTodo.wasm`, bytes);
   for (const [from, to] of layout.files) {
     await mkdir(new URL(`file://${dir}${to}/..`), { recursive: true });
@@ -54,5 +54,5 @@ for (const name of wanted) {
     await mkdir(dirname(`${dir}${file}`), { recursive: true });
     await writeFile(`${dir}${file}`, content);
   }
-  console.log(`packaged ${name}: dist/platforms/${name}/`);
+  console.log(`packaged ${name}: ${dir}`);
 }

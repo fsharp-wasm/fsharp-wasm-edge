@@ -5,6 +5,14 @@ All notable changes to this repository are documented here (newest first).
 ## [Unreleased]
 
 ### Added
+- **A module can call out, and has random bytes** (2026-12-29, fsharp-wasm-backend#16): the imports `send`, `netStatus`, `netBody` and `randomHex`. The host sends once the call has returned and brings the
+  answer back through the module's `resume` export; other requests run meanwhile. `createServer({ outbound, timeout })`; 16 requests an exchange, 10 s and 1 MiB each, no redirect followed.
+  `fixtures/Probe.wasm` (`demos/probe` of the backend), `tests/platforms/probe.mjs` (10 checks on each of the 8 targets, identical answers) and `tests/host/outbound.mjs` (6). A module that imports
+  none of them runs as before.
+- **Blobs** (2026-12-28): what is too large for a module's state is kept beside it. A module answers `x-blob: put <key>` or `x-blob: get <key>` and the host stores the request's body or answers with what it
+  stored; `createServer({ …, blobs })` with `memoryBlobs`, `fileBlobs` or `durableObjectBlobs` of `stores.js`. A Durable Object's start no longer lists what is a blob. First user: the documents of fsharp-wasm-teach.
+- **`serveNode(handle, port)`** (`host/runtime/node.js`): node's http server in front of a web-standard handler, with a limit on the body (413). The Node adapter uses it, and applications that run
+  their own host (fsharp-wasm-logistic: one module per tenant) do not copy it (2026-12-24: persistence checks and the 29 platform checks of `node`, on Node 22).
 - **The canvas client is served below `/canvas/` on every platform** (`fixtures/canvas`, `fixtures/GhostTodoCanvas.provenance.json`): the second client of the Ghost Todo, written in F# with the widgets of
   fsharp-wasm-graphics and compiled to WebAssembly GC (197 KB, with its page and the runtime it loads), built by `bash build/build.sh --module canvas` in fsharp-wasm-backend. The page of the first client links to it, and
   both are clients of one server: what one does, the other shows (checked in a browser in the backend's CI). The host core serves binary assets (`{ type, base64 }`, decoded once) and redirects
