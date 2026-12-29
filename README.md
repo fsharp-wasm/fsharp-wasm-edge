@@ -31,9 +31,13 @@ served from a Worker, a Vercel function or a Deno process, and a platform adapte
 
 ## What is verified
 
-`npm ci && node build/package.mjs && node tests/platforms/run.mjs` runs **the same 29 checks on every platform** and compares what the platforms answer:
+`npm ci && node build/package.mjs && node tests/platforms/run.mjs` runs **the same 30 checks on every platform** (2026-12-29, locally) and compares what the platforms answer:
 identical answers in 20 steps (unicode text, the patches decoded and applied to a shadow, 12 parallel requests, a log of 64 patches that rolls over,
 404 / 405 / 400, CORS, the page, and the canvas client below `/canvas/`: its page, its WebAssembly module and its runtime). Where a platform has storage, the state survives a restart.
+
+`node tests/platforms/probe.mjs` does the same for **what a module asks beyond the request and the store**: requests of its own (in turn, at once, a redirect that is not followed, nobody there, only
+http, the limit per exchange), other requests served while one waits, and random bytes. 10 checks on each of the 8 targets, identical answers, the state survives a restart (2026-12-29, locally; none of
+this is deployed). `tests/host/outbound.mjs` checks the core: `outbound`, `timeout`, the size limit, a header with a line break, and a turn that lost its write to another instance.
 
 | platform | what runs here | how real | state |
 |---|---|---|---|
@@ -72,10 +76,10 @@ with WebAssembly GC. `tools/fixture.mjs` refuses a module that imports the built
 | `host/adapters` | the platform adapters, each a few lines over the core, and their configuration (`wrangler.toml`, `vercel.json`, `netlify.toml`, `deno.json`) |
 | `host/client` | the GGBP client (`ggbp.js`) and the page that keeps a shadow (the first client, JavaScript and the DOM) |
 | `build/` | `package.mjs` lays out `dist/platforms/<name>/` for each platform from a module; `assets.mjs` generates the page |
-| `fixtures/` | `GhostTodo.wasm` and `GhostTodo.provenance.json`: the module the tests run, with the revisions of the source, the compiler and the base library it was built from. `canvas/` and `GhostTodoCanvas.provenance.json`: the second client of the same API, written in F# with widgets and drawn onto a canvas (page, module, runtime), served by every platform at `/canvas/`; built from fsharp-wasm-backend (`bash build/build.sh --module canvas`) |
+| `fixtures/` | `GhostTodo.wasm` and `Probe.wasm` with their `*.provenance.json`: the modules the tests run, with the revisions of the source, the compiler and the base library each was built from. `canvas/` and `GhostTodoCanvas.provenance.json`: the second client of the same API, written in F# with widgets and drawn onto a canvas (page, module, runtime), served by every platform at `/canvas/`; built from fsharp-wasm-backend (`bash build/build.sh --module canvas`) |
 | `bench/` | the benchmark: the module against hand-written JavaScript and Hono on Node, Bun and workerd, with the numbers and what they mean ([bench/README.md](bench/README.md)) |
-| `tests/platforms` | the matrix (`run.mjs`) and the live runner (`live.mjs`: the same checks against deployments) |
-| `tools/fixture.mjs` | `set` records a new module with its provenance, `set-canvas` the canvas client, `check` verifies the checked-in ones (the canvas client must not import the host binding of the server) |
+| `tests/platforms` | the matrix (`run.mjs`; `probe.mjs` for outbound requests and random bytes) and the live runner (`live.mjs`: the same checks against deployments) |
+| `tools/fixture.mjs` | `set` records a new server module with its provenance, `set-canvas` the canvas client, `check` verifies the checked-in ones (the canvas client must not import the host binding of the server) |
 | `.github/workflows` | `ci.yml` (lint, matrix, package checks), `deploy.yml` (the CI artifact to Cloudflare, Vercel and Netlify, then the live check) |
 | `docs/` | [deploy.md](docs/deploy.md), [platforms.md](docs/platforms.md), [roadmap.md](docs/roadmap.md), [spikes/wit-glue](docs/spikes/wit-glue/README.md) (a WasmGC module as a WIT component) |
 
@@ -94,7 +98,8 @@ The matrix needs Node 24, `deno`, `bun` and `redis-server` on the PATH (or `TOOL
 ## What a module cannot do
 
 A module is **synchronous**: it cannot wait for a network call (no JSPI yet), so the core reads the request body and loads the store before the call and
-flushes the store after it. State that outlives a request lives in the module's memory and is persisted through the store; an instance serves requests
+flushes the store after it. A request of its own it hands to the host, which sends it once the call has returned and brings the answer back through the
+export `resume`; nothing in the module blocks, and other requests run in between. State that outlives a request lives in the module's memory and is persisted through the store; an instance serves requests
 one at a time. On Cloudflare a Durable Object per room is exactly that. On Vercel and Netlify an instance forgets between cold starts and instances do
 not share memory, so the state is in a database and every request commits against the version it read; a request that lost runs again over what the
 winner wrote (`docs/deploy.md`, Shared state). A deployment with no database answers 503: there is no fallback to memory.
