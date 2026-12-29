@@ -13,7 +13,7 @@ import { Miniflare } from "miniflare";
 import { toRequest, toResult, viaFetch } from "./http.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const pkg = (name) => join(root, "dist/platforms", name);
+const pkg = (name) => join(process.env.PLATFORMS_DIR ?? join(root, "dist/platforms"), name);
 const tools = process.env.TOOLS_BIN ?? "";            // a directory with node / deno / bun when they are not on the PATH
 const exe = (name) => (tools && name !== "bun" ? join(tools, name) : name);
 

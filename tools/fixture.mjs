@@ -1,19 +1,22 @@
 // The fixtures are compiled modules checked in with the revisions they were built from, so that a change in the host is tested against a module
 // that is known, and a change in the module can be tested against the host (the backend repository does that in its CI).
 //
-//   node tools/fixture.mjs set <module.wasm> --backend <sha> --compiler <sha> --core <sha>   the module the host runs: copy it in and write the provenance
+//   node tools/fixture.mjs set <module.wasm> --backend <sha> --compiler <sha> --core <sha>   a module the host runs (GhostTodo.wasm, Probe.wasm): copy it in and write the provenance
 //   node tools/fixture.mjs set-canvas <dist/canvas> --backend <sha> --compiler <sha> --core <sha> --graphics <sha> --runtime <sha>
 //                                                                                              the canvas client the host serves below /canvas/: its page, its module, its runtime
-//   node tools/fixture.mjs check                                                              both are the ones their provenance names
+//   node tools/fixture.mjs check                                                              all are the ones their provenance names
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const wasmPath = `${root}fixtures/GhostTodo.wasm`;
-const provenancePath = `${root}fixtures/GhostTodo.provenance.json`;
+// the server modules the host runs, by file name, and the demo of fsharp-wasm-backend each is built from
+const MODULES = { "GhostTodo.wasm": "demos/ghost-todo", "Probe.wasm": "demos/probe" };
+const wasmPath = (name) => `${root}fixtures/${name}`;
+const provenancePath = (name) => wasmPath(name).replace(/\.wasm$/, ".provenance.json");
 const canvasDir = `${root}fixtures/canvas`;
 const canvasProvenancePath = `${root}fixtures/GhostTodoCanvas.provenance.json`;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -59,23 +62,24 @@ const flag = (name) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? re
 if (command === "set") {
   const source = rest[0];
   const revisions = { backend: flag("backend"), compiler: flag("compiler"), core: flag("core") };
-  if (!source || Object.values(revisions).some((v) => !/^[0-9a-f]{40}$/.test(v ?? ""))) {
-    console.error("usage: fixture.mjs set <module.wasm> --backend <40-hex sha> --compiler <40-hex sha> --core <40-hex sha>");
+  const name = source && basename(source);
+  if (!MODULES[name] || Object.values(revisions).some((v) => !/^[0-9a-f]{40}$/.test(v ?? ""))) {
+    console.error(`usage: fixture.mjs set <${Object.keys(MODULES).join(" | ")}> --backend <40-hex sha> --compiler <40-hex sha> --core <40-hex sha>`);
     process.exit(2);
   }
   const bytes = await withoutNames(await readFile(source));
   const shape = inspect(bytes);
-  await writeFile(wasmPath, bytes);
+  await writeFile(wasmPath(name), bytes);
   const provenance = {
-    module: "GhostTodo.wasm", bytes: bytes.length, sha256: sha256(bytes), stringAbi: "exports", names: "stripped", ...shape,
+    module: name, bytes: bytes.length, sha256: sha256(bytes), stringAbi: "exports", names: "stripped", ...shape,
     builtFrom: {
-      source: { repository: "fsharp-wasm/fsharp-wasm-backend", commit: revisions.backend, path: "demos/ghost-todo" },
+      source: { repository: "fsharp-wasm/fsharp-wasm-backend", commit: revisions.backend, path: MODULES[name] },
       compiler: { repository: "fsharp-wasm/fsharp-wasm", commit: revisions.compiler },
       core: { repository: "fsharp-wasm/fsharp-wasm-core", commit: revisions.core },
     },
     recorded: new Date().toISOString(),
   };
-  await writeFile(provenancePath, JSON.stringify(provenance, null, 2) + "\n");
+  await writeFile(provenancePath(name), JSON.stringify(provenance, null, 2) + "\n");
   console.log(`fixture: ${provenance.bytes} bytes, sha256 ${provenance.sha256.slice(0, 16)}…`);
 } else if (command === "set-canvas") {
   const source = rest[0];
@@ -104,11 +108,13 @@ if (command === "set") {
   await writeFile(canvasProvenancePath, JSON.stringify(provenance, null, 2) + "\n");
   console.log(`canvas fixture: ${provenance.files.length} files, module ${provenance.bytes} bytes, sha256 ${provenance.sha256.slice(0, 16)}…`);
 } else if (command === "check") {
-  const bytes = await readFile(wasmPath);
-  const provenance = JSON.parse(await readFile(provenancePath, "utf8"));
-  inspect(bytes);
-  if (sha256(bytes) !== provenance.sha256) { console.error(`fixtures/GhostTodo.wasm (sha256 ${sha256(bytes).slice(0, 16)}…) is not the module its provenance names (${provenance.sha256.slice(0, 16)}…)`); process.exit(1); }
-  console.log(`fixture ok: ${bytes.length} bytes, built from backend ${provenance.builtFrom.source.commit.slice(0, 7)} with compiler ${provenance.builtFrom.compiler.commit.slice(0, 7)}`);
+  for (const name of Object.keys(MODULES)) {
+    const bytes = await readFile(wasmPath(name));
+    const provenance = JSON.parse(await readFile(provenancePath(name), "utf8"));
+    inspect(bytes);
+    if (sha256(bytes) !== provenance.sha256) { console.error(`fixtures/${name} (sha256 ${sha256(bytes).slice(0, 16)}…) is not the module its provenance names (${provenance.sha256.slice(0, 16)}…)`); process.exit(1); }
+    console.log(`fixture ok: ${name}, ${bytes.length} bytes, built from backend ${provenance.builtFrom.source.commit.slice(0, 7)} with compiler ${provenance.builtFrom.compiler.commit.slice(0, 7)}`);
+  }
   const canvasProvenance = JSON.parse(await readFile(canvasProvenancePath, "utf8").catch(() => "null"));
   if (canvasProvenance) {
     const canvasBytes = await readFile(`${canvasDir}/GhostTodoCanvas.wasm`);
