@@ -53,7 +53,7 @@ export const compileModule = (source) => {
 };
 
 // which host functions take strings, and which return one (the Exports ABI converts exactly these)
-const STRING_ARGS = { resHeader: [0, 1], resText: [0], storeGet: [0], storePut: [0, 1], storeDelete: [0], log: [0], send: [1, 2, 3, 4] };
+const STRING_ARGS = { resHeader: [0, 1], resText: [0], storeGet: [0], storePut: [0, 1], storeDelete: [0], log: [0], send: [1, 2, 3, 4], verify: [1, 2, 3, 4] };
 const STRING_RESULTS = new Set(["reqMethod", "reqPath", "reqQuery", "reqHeaders", "reqBody", "storeGet", "hostName", "netBody", "randomHex"]);
 
 // the platform's fetch, called as a function of its own (a Worker refuses it as a method of something else)
@@ -100,6 +100,26 @@ export function pathBelow(basePath, request) {
 
 const decoded = new WeakMap();          // an asset's bytes, decoded once
 
+// JWS signatures (RFC 7518) as Web Crypto names them, and the members of a public key each takes; anything else of a key is left out, it only makes Web Crypto refuse
+const SIGNATURES = new Map([
+  ["RS256", { members: ["kty", "n", "e"], key: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, use: { name: "RSASSA-PKCS1-v1_5" } }],
+  ["ES256", { members: ["kty", "crv", "x", "y"], key: { name: "ECDSA", namedCurve: "P-256" }, use: { name: "ECDSA", hash: "SHA-256" } }],
+]);
+const base64Url = (text) => Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+
+/** Whether `signature` (base64url) over `signed` is that of the public key `jwk`: `{ status: 200, body: "true" | "false" }`; status 0 and the reason when it could not be asked. */
+async function verification({ algorithm, jwk, signed, signature }) {
+  try {
+    const how = SIGNATURES.get(algorithm);
+    if (!how) throw new Error(`no signature algorithm ${algorithm}`);
+    const all = JSON.parse(jwk);
+    const key = await crypto.subtle.importKey("jwk", Object.fromEntries(how.members.map((m) => [m, all[m]])), how.key, false, ["verify"]);
+    return { status: 200, body: String(await crypto.subtle.verify(how.use, key, base64Url(signature), new TextEncoder().encode(signed))) };
+  } catch (e) {
+    return { status: 0, body: String(e?.message ?? e) };
+  }
+}
+
 /**
  * The response to a GET for one of `assets` (a map path -> asset), or null.  An asset is one of
  *   { type, body }      text
@@ -140,6 +160,14 @@ export function createServer({ module, hostName, store, reload = false, assets =
   const log = (m) => console.log(`[${hostName}] ${m}`);
   const stringStore = store;
 
+  // what a module hands over to be done once its call has returned; `run` gives the `{ status, body }` that `resume` delivers
+  const defer = (id, run) => {
+    if (!current) throw new Error("a request can be sent from handle and resume, not from idle");
+    if (!ex.resume) throw new Error("the module sends requests but exports no resume");
+    current.issued.push(id);
+    current.sent.push({ id, run });
+  };
+
   const host = {
     reqMethod: () => current.method,
     reqPath: () => current.path,
@@ -158,12 +186,8 @@ export function createServer({ module, hostName, store, reload = false, assets =
     hostName: () => hostName,
     nowMs: () => Date.now(),
     log,
-    send: (id, verb, url, headers, body) => {
-      if (!current) throw new Error("a request can be sent from handle and resume, not from idle");
-      if (!ex.resume) throw new Error("the module sends requests but exports no resume");
-      current.issued.push(id);
-      current.sent.push({ id, verb, url, headers, body });
-    },
+    send: (id, verb, url, headers, body) => defer(id, () => answerTo(outbound, { verb, url, headers, body }, timeout)),
+    verify: (id, algorithm, jwk, signed, signature) => defer(id, () => verification({ algorithm, jwk, signed, signature })),
     netStatus: () => current.answer.status,
     netBody: () => current.answer.body,
     randomHex: (count) => Array.from(crypto.getRandomValues(new Uint8Array(count)), (b) => b.toString(16).padStart(2, "0")).join(""),
@@ -358,7 +382,7 @@ export function createServer({ module, hostName, store, reload = false, assets =
       while (!next.response) {
         sends += next.send.length;
         if (sends > MAX_SENDS) return refused(502, `the module sent more than ${MAX_SENDS} requests for one`);
-        for (const outgoing of next.send) waiting.set(outgoing.id, answerTo(outbound, outgoing, timeout).then((answer) => [outgoing.id, answer]));
+        for (const { id, run } of next.send) waiting.set(id, run().then((answer) => [id, answer]));
         const [id, answer] = await Promise.race(waiting.values());
         waiting.delete(id);
         next = await turn((exports) => exports.resume(id), answer);
