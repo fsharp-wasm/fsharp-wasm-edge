@@ -340,7 +340,7 @@ export function createServer({ module, hostName, store, reload = false, assets =
     return { method: request.method, path, query: new URL(request.url).search.replace(/^\?/, ""), headers: [...request.headers].flat().join("\n"), body };
   }
 
-  async function handle(request, path) {
+  async function handle(request, path, enter = (exports) => exports.handle()) {
     let incoming;                   // read in the first turn, so that requests reach the module in the order they arrived
     const issued = [];              // what this exchange sent, by number, the sends of a turn that lost its write included
     const waiting = new Map();      // number -> the answer that is on its way
@@ -380,7 +380,7 @@ export function createServer({ module, hostName, store, reload = false, assets =
     });
 
     try {
-      let next = await turn((exports) => exports.handle());
+      let next = await turn(enter);
       while (!next.response) {
         sends += next.send.length;
         if (sends > MAX_SENDS) return refused(502, `the module sent more than ${MAX_SENDS} requests for one`);
@@ -409,18 +409,17 @@ export function createServer({ module, hostName, store, reload = false, assets =
       do { tail = queue; await tail; } while (tail !== queue);
     },
     /**
-     * The clock moved: calls the module's `tick` export as a task of its own, in the queue of the requests (the module has one state).  `false` when the module has none, and then nothing runs, the
+     * The clock moved: calls the module's `tick` export as an exchange of its own, in the queue of the requests (the module has one state), with the same sends and `resume` as a request.  `false` when the module has none, and then nothing runs, the
      * store is not read: a platform may call this on a timer (Node, Bun, Deno) or on its cron trigger (Cloudflare) for every module.
      */
     async tick() {
       if (!exportNames.has("tick")) return false;
-      await serialized(async () => {
-        try {
-          await transact((exports) => exports.tick());
-        } catch (e) {
-          log(`tick failed: ${e?.message ?? e}`);
-        }
-      });
+      // an exchange like a request's, with the module's `tick` in place of `handle`: what the module sends is sent and its answers come to `resume`, like for a request, and whatever it replies is not wanted
+      try {
+        await handle(new Request("http://tick.invalid/", { method: "POST" }), "/", (exports) => exports.tick());
+      } catch (e) {
+        log(`tick failed: ${e?.message ?? e}`);
+      }
       return true;
     },
     /** Free-form facts for diagnostics. */

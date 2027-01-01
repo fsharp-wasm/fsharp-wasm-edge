@@ -44,5 +44,32 @@ check("the clock can be moved over HTTP", r.status === 200 && r.text.includes('"
 check("the host calls the module's tick export (and a module without one is not asked)", (await app.tick()) === true);
 r = await call(app, "GET", "/api/flows");
 check("the flows are listed", r.status === 200 && r.text.includes("orders"), r.text);
+
+// ---- a step that asks the world: the host sends the request, the run goes on with the answer, the webhook is answered after it ------------------------------------------------
+const asked = [];
+let answers = [503, 200];
+const outbound = async (url, init) => {
+  asked.push({ url, method: init.method, headers: Object.fromEntries(init.headers), body: init.body });
+  const status = answers.shift() ?? 200;
+  return new Response(status === 200 ? JSON.stringify({ id: 42 }) : "busy", { status });
+};
+const crmFlow = JSON.stringify({
+  format: "fsharp-wasm-workflow", version: 1,
+  steps: [step(1, "webhook", { path: "/hooks/crm" }), step(2, "http", { url: "https://crm.example/orders", method: "POST", credential: "crm" }), step(3, "json", { op: "get", path: "id" }), step(4, "deadletter")],
+  wires: [{ id: 10, from: 1, out: "out", to: 2, in: "in" }, { id: 11, from: 2, out: "out", to: 3, in: "in" }, { id: 12, from: 2, out: "dead", to: 4, in: "in" }],
+});
+const world = memoryShared();
+await world.commit("0", { "secret/crm": "s3cret" }, []);
+const waiter = createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(world), outbound });
+r = await call(waiter, "PUT", "/api/flows/3?name=crm", crmFlow);
+check("a flow with an HTTP step is published", r.status === 200, `${r.status} ${r.text}`);
+r = await call(waiter, "POST", "/hooks/crm", JSON.stringify({ order: 1 }), { "x-request-id": "1" });
+check("the webhook is answered once the service it called has answered", r.status === 200 && r.text.includes('"outcome":"ran"'), `${r.status} ${r.text}`);
+check("the host sent the request, with the credential as a bearer token, and again after a 503", asked.length === 2 && asked.every((a) => a.url === "https://crm.example/orders" && a.headers.authorization === "Bearer s3cret" && a.method === "POST"), JSON.stringify(asked));
+r = await call(waiter, "GET", "/api/runs?flow=3");
+check("the history holds what the service answered, and no secret", r.text.includes("42") && !r.text.includes("s3cret"), r.text);
+answers = [404];
+r = await call(waiter, "POST", "/hooks/crm", JSON.stringify({ order: 2 }), { "x-request-id": "2" });
+check("a refusal of the service is kept, and the webhook is answered", r.status === 200 && r.text.includes('"outcome":"kept something"'), `${r.status} ${r.text}`);
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
