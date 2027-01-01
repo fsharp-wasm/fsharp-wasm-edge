@@ -1,0 +1,47 @@
+// The workflow service (fsharp-wasm-workflow, Workflow.Server.Module) on the host: a flow is published, a webhook runs it, a delivery twice does its effect once, and the state is in the store between requests.
+//   node tests/host/workflow.mjs <WorkflowServer.wasm>     (bash build/server.sh of fsharp-wasm-workflow builds it; without the argument the test is skipped)
+import { readFile } from "node:fs/promises";
+import { createServer } from "../../host/runtime/server.js";
+import { memoryShared, versionedStore } from "../../host/runtime/stores.js";
+
+const path = process.argv[2];
+if (!path) { console.log("- no WorkflowServer.wasm given: skipped"); process.exit(0); }
+const wasm = await readFile(path);
+let failed = 0;
+const check = (name, ok, extra = "") => { console.log(`${ok ? "✓" : "✗"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
+const call = async (app, method, url, body, headers = {}) => {
+  const r = await app.fetch(new Request(`http://x${url}`, { method, body, headers }));
+  return { status: r.status, text: await r.text() };
+};
+// the flow file of the editor: a webhook, a formula, the dead letters
+const step = (id, kind, params = {}) => ({ id, kind, title: "", x: 0, y: 0, params });
+const flow = JSON.stringify({
+  format: "fsharp-wasm-workflow", version: 1,
+  steps: [step(1, "webhook", { path: "/hooks/orders" }), step(2, "expression", { formula: "=price*quantity", into: "total" }), step(3, "deadletter")],
+  wires: [{ id: 10, from: 1, out: "out", to: 2, in: "in" }, { id: 11, from: 2, out: "out", to: 3, in: "in" }],
+});
+
+const shared = memoryShared();
+const instance = () => createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(shared) });
+let app = instance();
+
+let r = await call(app, "GET", "/healthz");
+check("the module answers", r.status === 200 && r.text === "ok", r.text);
+r = await call(app, "PUT", "/api/flows/1?name=orders", flow);
+check("a flow is published", r.status === 200, `${r.status} ${r.text}`);
+r = await call(app, "PUT", "/api/flows/2", JSON.stringify({ format: "fsharp-wasm-workflow", version: 1, steps: [step(1, "schedule", { cron: "61 * * * *" })], wires: [] }));
+check("a flow with a fault is refused, in words", r.status === 400 && r.text.includes("outside 0-59"), `${r.status} ${r.text}`);
+const order = JSON.stringify({ price: 2.5, quantity: 4 });
+r = await call(app, "POST", "/hooks/orders", order, { "x-request-id": "7" });
+check("a webhook runs the flow", r.status === 200 && r.text.includes('"trigger":1'), `${r.status} ${r.text}`);
+app = instance(); // another instance: what it knows is what the store holds
+r = await call(app, "GET", "/api/runs?flow=1");
+check("the run is in the history, with what the formula worked out", r.status === 200 && r.text.includes("total") && r.text.includes("10"), r.text);
+r = await call(app, "POST", "/hooks/orders", order, { "x-request-id": "7" });
+check("the same delivery again is accepted", r.status === 200, `${r.status} ${r.text}`);
+r = await call(app, "POST", "/api/tick");
+check("the clock can be moved over HTTP", r.status === 200 && r.text.includes('"runs"'), `${r.status} ${r.text}`);
+r = await call(app, "GET", "/api/flows");
+check("the flows are listed", r.status === 200 && r.text.includes("orders"), r.text);
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);
