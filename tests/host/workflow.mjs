@@ -71,5 +71,23 @@ check("the history holds what the service answered, and no secret", r.text.inclu
 answers = [404];
 r = await call(waiter, "POST", "/hooks/crm", JSON.stringify({ order: 2 }), { "x-request-id": "2" });
 check("a refusal of the service is kept, and the webhook is answered", r.status === 200 && r.text.includes('"outcome":"kept something"'), `${r.status} ${r.text}`);
+
+// ---- a wait: the webhook is answered at once, the run goes on when a tick finds its time run out -------------------------------------------------------------------------------
+const slowFlow = JSON.stringify({
+  format: "fsharp-wasm-workflow", version: 1,
+  steps: [step(1, "webhook", { path: "/hooks/slow" }), step(2, "wait", { seconds: "1" }), step(3, "deadletter")],
+  wires: [{ id: 10, from: 1, out: "out", to: 2, in: "in" }, { id: 11, from: 2, out: "out", to: 3, in: "in" }],
+});
+r = await call(waiter, "PUT", "/api/flows/4?name=slow", slowFlow);
+check("a flow with a wait is published", r.status === 200, `${r.status} ${r.text}`);
+r = await call(waiter, "POST", "/hooks/slow", JSON.stringify({ id: 9 }), { "x-request-id": "1" });
+check("the webhook is answered while the run waits", r.status === 200 && r.text.includes('"outcome":"waiting"'), `${r.status} ${r.text}`);
+await waiter.tick();
+r = await call(waiter, "GET", "/api/runs?flow=4");
+check("a tick before the time is up changes nothing", r.text.includes('"outcome":"waiting"') && !r.text.includes('"outcome":"ran"'), r.text);
+await new Promise((resolve) => setTimeout(resolve, 1200));
+await waiter.tick();
+r = await call(waiter, "GET", "/api/runs?flow=4");
+check("a tick after it sends the item on, to the end", r.text.includes('"outcome":"ran"'), r.text);
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
