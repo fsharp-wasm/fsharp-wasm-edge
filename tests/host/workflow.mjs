@@ -1,5 +1,6 @@
 // The workflow service (fsharp-wasm-workflow, Workflow.Server.Module) on the host: a flow is published, a webhook runs it, a delivery twice does its effect once, and the state is in the store between requests.
 //   node tests/host/workflow.mjs <WorkflowServer.wasm>     (bash build/server.sh of fsharp-wasm-workflow builds it; without the argument the test is skipped)
+import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "../../host/runtime/server.js";
 import { memoryShared, versionedStore } from "../../host/runtime/stores.js";
@@ -9,8 +10,17 @@ if (!path) { console.log("- no WorkflowServer.wasm given: skipped"); process.exi
 const wasm = await readFile(path);
 let failed = 0;
 const check = (name, ok, extra = "") => { console.log(`${ok ? "✓" : "✗"} ${name}${ok ? "" : "  " + extra}`); if (!ok) failed++; };
+// a token of the service's own: HS256 over the key that the host's store holds as secret/jwt-key, issued by "workflow"
+const KEY = "0123456789abcdef0123456789abcdef-test-key";
+const b64 = (x) => Buffer.from(x).toString("base64url");
+const mint = (roles, { exp = Math.floor(Date.now() / 1000) + 3600, key = KEY } = {}) => {
+  const head = b64(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const body = b64(JSON.stringify({ sub: "test", iat: Math.floor(Date.now() / 1000) - 10, exp, iss: "workflow", jti: "t" + Math.random(), role: roles }));
+  return `${head}.${body}.${createHmac("sha256", key).update(`${head}.${body}`).digest("base64url")}`;
+};
+const admin = mint("admin");
 const call = async (app, method, url, body, headers = {}) => {
-  const r = await app.fetch(new Request(`http://x${url}`, { method, body, headers }));
+  const r = await app.fetch(new Request(`http://x${url}`, { method, body, headers: { authorization: `Bearer ${admin}`, ...headers } }));
   return { status: r.status, text: await r.text() };
 };
 // the flow file of the editor: a webhook, a formula, the dead letters
@@ -22,6 +32,7 @@ const flow = JSON.stringify({
 });
 
 const shared = memoryShared();
+await shared.commit("0", { "secret/jwt-key": KEY }, []);
 const instance = () => createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(shared) });
 let app = instance();
 
@@ -59,7 +70,7 @@ const crmFlow = JSON.stringify({
   wires: [{ id: 10, from: 1, out: "out", to: 2, in: "in" }, { id: 11, from: 2, out: "out", to: 3, in: "in" }, { id: 12, from: 2, out: "dead", to: 4, in: "in" }],
 });
 const world = memoryShared();
-await world.commit("0", { "secret/crm": "s3cret" }, []);
+await world.commit("0", { "secret/crm": "s3cret", "secret/jwt-key": KEY }, []);
 const waiter = createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(world), outbound });
 r = await call(waiter, "PUT", "/api/flows/3?name=crm", crmFlow);
 check("a flow with an HTTP step is published", r.status === 200, `${r.status} ${r.text}`);
@@ -71,6 +82,24 @@ check("the history holds what the service answered, and no secret", r.text.inclu
 answers = [404];
 r = await call(waiter, "POST", "/hooks/crm", JSON.stringify({ order: 2 }), { "x-request-id": "2" });
 check("a refusal of the service is kept, and the webhook is answered", r.status === 200 && r.text.includes('"outcome":"kept something"'), `${r.status} ${r.text}`);
+
+// ---- the guard: every route but the health check asks for a token of the service's own ---------------------------------------------------------------------------------------------
+const bare = async (method, url, token) => {
+  const r = await app.fetch(new Request(`http://x${url}`, { method, headers: token ? { authorization: `Bearer ${token}` } : {} }));
+  return r.status;
+};
+check("the health check is open", (await bare("GET", "/healthz")) === 200);
+check("no token: 401", (await bare("GET", "/api/flows")) === 401);
+check("a webhook asks for a token too", (await bare("POST", "/hooks/orders")) === 401);
+check("a token signed with another key: 401, whatever it says", (await bare("GET", "/api/flows", mint("admin", { key: "another key another key another key!!" }))) === 401);
+check("an expired token: 401", (await bare("GET", "/api/flows", mint("admin", { exp: Math.floor(Date.now() / 1000) - 5 }))) === 401);
+check("a role opens its routes: flows.read may read", (await bare("GET", "/api/flows", mint("flows.read"))) === 200);
+check("and not others: flows.read may not publish", (await bare("PUT", "/api/flows/9", mint("flows.read"))) === 403);
+check("hooks.call may call a webhook and not move the clock", (await bare("POST", "/hooks/nothing", mint("hooks.call"))) === 200 && (await bare("POST", "/api/tick", mint("hooks.call"))) === 403);
+// a host without a key lets nothing through
+const keyless = createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(memoryShared()) });
+const keylessStatus = async (url, token) => (await keyless.fetch(new Request(`http://x${url}`, { headers: { authorization: `Bearer ${token}` } }))).status;
+check("a service without a key refuses even a token that would have been good, and still answers its health check", (await keylessStatus("/api/flows", admin)) === 401 && (await keylessStatus("/healthz", admin)) === 200);
 
 // ---- a wait: the webhook is answered at once, the run goes on when a tick finds its time run out -------------------------------------------------------------------------------
 const slowFlow = JSON.stringify({
