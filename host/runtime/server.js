@@ -197,6 +197,8 @@ export function createServer({ module, hostName, store, reload = false, assets =
 
   // the Exports ABI: strings are the module's own, read and built through its exports (known once it is instantiated)
   const exportsAbi = !usesBuiltins(compiled);
+  // what the module exports, known before it is instantiated: a host asks only for what is there (a module without `tick` is never called for it, and costs nothing at every clock tick)
+  const exportNames = new Set(WebAssembly.Module.exports(compiled).map((e) => e.name));
   let ex = null;
   let bulk = false;
   // A module compiled after 2026-11-22 also exports a linear memory and three functions that move a whole string through it (`__str_reserve`, `__str_to_mem`, `__str_from_mem`,
@@ -405,6 +407,21 @@ export function createServer({ module, hostName, store, reload = false, assets =
     async settled() {
       let tail;
       do { tail = queue; await tail; } while (tail !== queue);
+    },
+    /**
+     * The clock moved: calls the module's `tick` export as a task of its own, in the queue of the requests (the module has one state).  `false` when the module has none, and then nothing runs, the
+     * store is not read: a platform may call this on a timer (Node, Bun, Deno) or on its cron trigger (Cloudflare) for every module.
+     */
+    async tick() {
+      if (!exportNames.has("tick")) return false;
+      await serialized(async () => {
+        try {
+          await transact((exports) => exports.tick());
+        } catch (e) {
+          log(`tick failed: ${e?.message ?? e}`);
+        }
+      });
+      return true;
     },
     /** Free-form facts for diagnostics. */
     describe: () => ({ hostName, stringAbi: exportsAbi ? "exports" : "builtins", engineBuiltins: supportsJsStringBuiltins() }),

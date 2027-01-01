@@ -13,5 +13,8 @@ const app = createServer({
   assets,
 });
 
+// a module with a `tick` export (a scheduler) is asked once a minute; one without is never asked (`tick` returns false and does nothing)
+setInterval(() => app.tick(), 60_000).unref();
+
 const server = await serveNode((request) => app.fetch(request), Number(process.env.PORT ?? 8787));
 console.log(`ghost-todo on node ${process.version}: http://localhost:${server.address().port}/`);

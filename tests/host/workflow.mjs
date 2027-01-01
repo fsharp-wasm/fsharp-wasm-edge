@@ -41,6 +41,7 @@ r = await call(app, "POST", "/hooks/orders", order, { "x-request-id": "7" });
 check("the same delivery again is accepted", r.status === 200, `${r.status} ${r.text}`);
 r = await call(app, "POST", "/api/tick");
 check("the clock can be moved over HTTP", r.status === 200 && r.text.includes('"runs"'), `${r.status} ${r.text}`);
+check("the host calls the module's tick export (and a module without one is not asked)", (await app.tick()) === true);
 r = await call(app, "GET", "/api/flows");
 check("the flows are listed", r.status === 200 && r.text.includes("orders"), r.text);
 console.log(failed ? `${failed} failed` : "all passed");

@@ -13,4 +13,7 @@ const app = createServer({
   reload: Deno.env.get("DENO_DEPLOYMENT_ID") !== undefined,
   assets,
 });
+// a module with a `tick` export (a scheduler) is asked once a minute; one without is never asked (on Deploy: Deno.cron)
+if (typeof Deno.cron === "function") Deno.cron("tick", "* * * * *", () => app.tick());
+else setInterval(() => app.tick(), 60_000);
 Deno.serve({ port: Number(Deno.env.get("PORT") ?? 8787) }, (request) => app.fetch(request));

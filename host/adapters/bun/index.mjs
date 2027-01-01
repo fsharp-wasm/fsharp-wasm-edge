@@ -10,5 +10,7 @@ const app = createServer({
   store: process.env.STATE_FILE ? fileStore(process.env.STATE_FILE, fs) : memoryStore(),
   assets,
 });
+// a module with a `tick` export (a scheduler) is asked once a minute; one without is never asked
+setInterval(() => app.tick(), 60_000);
 const server = Bun.serve({ port: Number(process.env.PORT ?? 8787), fetch: (request) => app.fetch(request) });
 console.log(`ghost-todo on bun ${Bun.version}: http://localhost:${server.port}/`);

@@ -12,6 +12,10 @@ export class GhostTodo {
     this.state = state;
     this.app = createServer({ module: wasm, hostName: "cloudflare-workers", store: durableObjectStore(state.storage) });
   }
+  /** The clock moved (a cron trigger, see wrangler.toml): a module with a `tick` export runs what is due; one without is not asked.  A method of the object, not a path, so that nobody can call it by URL. */
+  async tick() {
+    await this.state.blockConcurrencyWhile(() => this.app.tick());
+  }
   async fetch(request) {
     const response = await this.app.fetch(request);
     // the module's `idle` call (folding its log into a checkpoint) runs after the response; the object is kept until it is done
@@ -21,6 +25,10 @@ export class GhostTodo {
 }
 
 export default {
+  // a cron trigger: the one room that a scheduler serves is "main"
+  async scheduled(_event, env) {
+    await env.GHOST_TODO.get(env.GHOST_TODO.idFromName("main")).tick();
+  },
   fetch(request, env) {
     const page = serveAsset(assets, request);
     if (page) return page;

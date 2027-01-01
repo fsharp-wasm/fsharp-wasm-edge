@@ -10,3 +10,7 @@ class_name = "GhostTodo"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["GhostTodo"]
+
+# a module with a `tick` export (a scheduler, such as the workflow service) is called by the clock; the Ghost todo has none and is not asked:
+# [triggers]
+# crons = ["* * * * *"]
