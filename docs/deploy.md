@@ -120,7 +120,7 @@ node tests/platforms/live.mjs cloudflare=https://ghost-todo.<subdomain>.workers.
 ## Secret keys (a module that seals)
 
 A module that stores secrets (`Host.seal`) needs the keys as a secret of the platform, set there by the maintainer and never in the repository: `FW_SECRET_KEYS="k1:<openssl rand -base64 32>"`
-(Cloudflare: `wrangler secret put FW_SECRET_KEYS`; Vercel, Netlify: an environment variable; Node, Bun, Deno: the process environment). Without it the module runs, and sealing and opening are refused.
+(Cloudflare: `wrangler secret put FW_SECRET_KEYS`; Vercel, Netlify: an environment variable; Node, Bun, Deno: the process environment). Without it the module runs, and everything that needs a key is refused (seal, open, a header, a signature).
 A lost key is lost data. Rotation and what the sealing does not protect against: fsharp-wasm-core `docs/sealing.md`.
 
 ## Shared state (Vercel, Netlify)

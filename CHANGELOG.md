@@ -5,6 +5,9 @@ All notable changes to this repository are documented here (newest first).
 ## [Unreleased]
 
 ### Added
+- **A module can use a secret without seeing it** (2027-01-02, fsharp-wasm-core#57): `sendSecret` (the host fills a header from a sealed value, for the origin its name carries, over https; a failure says
+  nothing of the value), `secretSign` and `secretVerify` (HMAC-SHA-256 with a sealed key). A name that starts with `use:` does not open with `secretOpen`. `tests/host/secrets.mjs` (8), one check more in
+  `outbound.mjs`, the probe has 24 checks, identical on the 8 targets.
 - **A module can have secrets sealed** (2027-01-02, fsharp-wasm-core#57): the imports `secretSeal` and `secretOpen` (`host/runtime/secrets.js`: AES-256-GCM of Web Crypto, bound to a name; the format of
   `FSharp.Wasm.Secrets`), answered through `resume`. The keys are the platform secret `FW_SECRET_KEYS`, which every adapter passes; without it both calls are refused. `tests/host/secrets.mjs` (5), and
   the probe has 19 checks, identical on the 8 targets. No deployment has the secret yet.
