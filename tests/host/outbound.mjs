@@ -1,8 +1,10 @@
 // The requests a module sends, at the host core: what a deployment may restrict, the limits, and a turn that lost its write to another instance.
 //   node tests/host/outbound.mjs [probe.wasm]
+import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sealer } from "../../host/runtime/secrets.js";
 import { createServer } from "../../host/runtime/server.js";
 import { memoryShared, memoryStore, versionedStore } from "../../host/runtime/stores.js";
 import { startUpstream } from "../platforms/upstream.mjs";
@@ -31,6 +33,12 @@ check("an answer larger than a module takes is nobody answering", r.text === "1\
 const before = upstream.hits.length;
 const broken = await call(server(), "line-break", upstream.url("/echo/a")).then((x) => x.status, () => "threw");
 check("a header with a line break does not leave the module", broken !== 200 && upstream.hits.length === before, broken);
+
+// the platform's own words for a failure can repeat a header, value and all (Node does for one with a line break)
+const secretKeys = `k1:${randomBytes(32).toString("base64")}`, forExample = "use:send:https://api.example.com|x";
+const speaking = async (url, init) => { throw new Error(`cannot send ${JSON.stringify(init.headers)}`); };
+r = await call(server({ secretKeys, outbound: speaking }), "send-with", "https://api.example.com/", "authorization", "Bearer ", forExample, await sealer(secretKeys).seal(forExample, "tok-123"));
+check("why a request with a secret failed is not told in the platform's words", r.text === "unreachable the request with a secret was not sent or not answered", r.text);
 
 // two instances over one state: another writer commits just before this one does, in the turn that has the answer
 const lostOnce = async (path, ...urls) => {

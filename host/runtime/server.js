@@ -55,7 +55,7 @@ export const compileModule = (source) => {
 };
 
 // which host functions take strings, and which return one (the Exports ABI converts exactly these)
-const STRING_ARGS = { resHeader: [0, 1], resText: [0], storeGet: [0], storePut: [0, 1], storeDelete: [0], log: [0], send: [1, 2, 3, 4], verify: [1, 2, 3, 4], secretSeal: [1, 2], secretOpen: [1, 2] };
+const STRING_ARGS = { resHeader: [0, 1], resText: [0], storeGet: [0], storePut: [0, 1], storeDelete: [0], log: [0], send: [1, 2, 3, 4], verify: [1, 2, 3, 4], secretSeal: [1, 2], secretOpen: [1, 2], sendSecret: [1, 2, 3, 4, 5], secretSign: [1, 2, 3], secretVerify: [1, 2, 3, 4] };
 const STRING_RESULTS = new Set(["reqMethod", "reqPath", "reqQuery", "reqHeaders", "reqBody", "storeGet", "hostName", "netBody", "randomHex"]);
 
 // the platform's fetch, called as a function of its own (a Worker refuses it as a method of something else)
@@ -74,21 +74,30 @@ async function textUpTo(response, max) {
   return text + decoder.decode();
 }
 
-/** What became of a request a module sent: `{ status, body }`; status 0 and the reason when nobody answered. */
-async function answerTo(outbound, { verb, url, headers, body }, timeout) {
+// what a request with a secret says when it fails: the platform's own words can repeat a header, value and all
+const withheld = (e) => (e?.name === "TimeoutError" ? "the request timed out" : "the request with a secret was not sent or not answered");
+
+/** What became of a request a module sent: `{ status, body }`; status 0 and the reason when nobody answered.  `secret` opens the headers that are sealed. */
+async function answerTo(outbound, { verb, url, headers, body, secret }, timeout) {
+  let added = [];
   try {
     if (!/^https?:/i.test(url)) throw new Error("only http and https leave a module");
+    if (secret) {
+      const target = new URL(url);
+      added = await secret.secrets.headers(target, secret.packed);
+      url = target.href;                                    // what was checked is what is sent
+    }
     const lines = headers === "" ? [] : headers.split("\n");
     const response = await outbound(url, {
       method: verb,
-      headers: Array.from({ length: lines.length >> 1 }, (_, i) => [lines[2 * i], lines[2 * i + 1]]),
+      headers: [...Array.from({ length: lines.length >> 1 }, (_, i) => [lines[2 * i], lines[2 * i + 1]]), ...added],
       body: body === "" || verb === "GET" || verb === "HEAD" ? undefined : body,
       redirect: "manual",                                   // a secret in a header or in the body does not follow one
       signal: AbortSignal.timeout(timeout),
     });
     return { status: response.status, body: await textUpTo(response, MAX_BODY) };
   } catch (e) {
-    return { status: 0, body: String(e?.message ?? e) };
+    return { status: 0, body: added.length ? withheld(e) : String(e?.message ?? e) };
   }
 }
 
@@ -197,6 +206,9 @@ export function createServer({ module, hostName, store, reload = false, assets =
     verify: (id, algorithm, jwk, signed, signature) => defer(id, () => verification({ algorithm, jwk, signed, signature })),
     secretSeal: (id, name, plain) => defer(id, () => outcome(secrets.seal(name, plain))),
     secretOpen: (id, name, sealed) => defer(id, () => outcome(secrets.open(name, sealed))),
+    sendSecret: (id, verb, url, headers, body, packed) => defer(id, () => answerTo(outbound, { verb, url, headers, body, secret: { secrets, packed } }, timeout)),
+    secretSign: (id, name, sealed, signed) => defer(id, () => outcome(secrets.sign(name, sealed, signed))),
+    secretVerify: (id, name, sealed, signed, signature) => defer(id, () => outcome(secrets.verify(name, sealed, signed, signature).then(String))),
     netStatus: () => current.answer.status,
     netBody: () => current.answer.body,
     randomHex: (count) => Array.from(crypto.getRandomValues(new Uint8Array(count)), (b) => b.toString(16).padStart(2, "0")).join(""),

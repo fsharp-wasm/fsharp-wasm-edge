@@ -2,7 +2,7 @@
 // and the answers compared.  The module is demos/probe of fsharp-wasm-backend, packaged into a directory of its own: dist/platforms is what gets deployed.
 //   node tests/platforms/probe.mjs [platform …]          PROBE_WASM names another module than fixtures/Probe.wasm
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,7 +68,20 @@ async function scenario(send, upstream) {
   check("not under another name", moved === "refused the secret does not open", moved);
   const cut = await post("open", "tenant/crm", sealed.slice(0, -2));
   check("not when it was changed", cut === "refused the secret does not open", cut);
-  transcript.push(["secrets", opened, moved, cut]);
+  // a secret the module never sees: the host puts it into a header (the upstream echoes it, which is how the check reads it), signs and checks
+  const toUpstream = `use:send:${new URL(upstream.url("/")).origin}|tenant/crm`, signing = "use:sign|tenant/jwt";
+  const credential = await post("seal", toUpstream, "tok-123"), key = await post("seal", signing, "k".repeat(32));
+  const kept = await post("open", toUpstream, credential);
+  check("a secret for the host's use does not open", kept === "refused the secret is for the host's use and does not open", kept);
+  const carried = await post("send-with", upstream.url("/echo/s"), "x-probe", "Bearer ", toUpstream, credential);
+  check("the host puts it into the header", carried === "200 POST /echo/s Bearer tok-123 ping", carried);
+  const strayed = await post("send-with", "http://127.0.0.1:9/", "x-probe", "Bearer ", toUpstream, credential);
+  check("and takes it nowhere else", strayed === "unreachable the secret goes to another origin", strayed);
+  const signature = await post("sign", signing, key, "a.b");
+  check("the host signs: HS256 over the text", signature === createHmac("sha256", "k".repeat(32)).update("a.b").digest("base64url"), signature);
+  const holds = await post("check", signing, key, "a.b", signature), not = await post("check", signing, key, "a.c", signature);
+  check("and checks it, without giving the key", holds === "true" && not === "false", `${holds} ${not}`);
+  transcript.push(["secrets", opened, moved, cut], ["host-only", kept, carried, strayed, signature, holds, not]);
   await step("more requests than one exchange may send", "in-turn", Array.from({ length: 17 }, () => upstream.url("/echo/n")), (status) => status === 502);
   return { checks, transcript, count: 6 };
 }

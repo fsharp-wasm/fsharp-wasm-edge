@@ -1,6 +1,7 @@
 // The sealing of the host (host/runtime/secrets.js) by itself: the format it shares with FSharp.Wasm.Secrets, what does not open, and the keys.
 //   node tests/host/secrets.mjs
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { sealer } from "../../host/runtime/secrets.js";
 
 const k1 = `k1:${Buffer.from(Array.from({ length: 32 }, (_, i) => i)).toString("base64")}`;
@@ -41,4 +42,34 @@ await test("without keys, or with keys that are none, nothing is sealed, and no 
   for (const spec of ["k1", "k1:short", `k.1:${k1.slice(3)}`, `${k1},${k1}`, `${k1},`])
     await refused(sealer(spec).seal("n", "v"), 'the secret keys are "id:<base64 of 32 bytes>", separated by commas, each id once');
   await refused(one.seal("n", "\ud800"), "the secret is not text");
+});
+
+const target = new URL("https://api.example.com/v1/charges");
+const forSend = "use:send:https://api.example.com|credential/crm";
+const packed = async (secretName, value, prefix = "Bearer ", bound = secretName) => ["authorization", prefix, secretName, await one.seal(bound, value)].join("\n");
+
+await test("a secret for sending becomes a header for its origin, and does not open", async () => {
+  assert.deepEqual(await one.headers(target, await packed(forSend, "tok")), [["authorization", "Bearer tok"]]);
+  assert.deepEqual(await one.headers(target, ""), []);
+  await refused(one.open(forSend, await one.seal(forSend, "tok")), "the secret is for the host's use and does not open");
+});
+await test("it goes nowhere else, in no clear text, under no other name, and not into two lines", async () => {
+  const ready = await packed(forSend, "tok");
+  for (const url of ["https://evil.example.com/", "https://api.example.com.evil.com/", "https://api.example.com@evil.com/", "https://api.example.com:8443/", "http://api.example.com/"])
+    await refused(one.headers(new URL(url), ready), "the secret goes to another origin");
+  await refused(one.headers(new URL("http://api.example.com/"), await packed("use:send:http://api.example.com|x", "tok")), "a secret is sent over https only");
+  await refused(one.headers(target, await packed("credential/crm", "tok")), "the secret is not one for sending");
+  await refused(one.headers(target, await packed(forSend, "tok", "Bearer ", "credential/crm")), "the secret does not open");
+  await refused(one.headers(target, await packed(forSend, "a\nb")), "the secret cannot stand in a header");
+});
+await test("a signing key signs and checks what HS256 does, and does not open", async () => {
+  const name = "use:sign|tenant/jwt", key = "k".repeat(32), sealed = await one.seal(name, key);
+  const signature = await one.sign(name, sealed, "header.payload");
+  assert.equal(signature, createHmac("sha256", key).update("header.payload").digest("base64url"));
+  assert.equal(await one.verify(name, sealed, "header.payload", signature), true);
+  assert.equal(await one.verify(name, sealed, "header.payloae", signature), false);
+  for (const wrong of ["", "x", `${signature}A`, "!".repeat(43)]) assert.equal(await one.verify(name, sealed, "header.payload", wrong), false);
+  await refused(one.open(name, sealed), "the secret is for the host's use and does not open");
+  await refused(one.sign("credential/crm", await one.seal("credential/crm", key), "x"), "the secret is not one for signing");
+  await refused(one.sign(name, await one.seal(name, "short"), "x"), "a signing key has at least 32 bytes");
 });
