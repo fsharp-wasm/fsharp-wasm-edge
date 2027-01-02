@@ -11,6 +11,7 @@
     "test:platforms": "node tests/platforms/run.mjs",
     "test:persistence": "node tests/host/persistence.mjs",
     "test:workflow": "node tests/host/workflow.mjs",
+    "test:workflow:cloudflare": "node tests/host/workflow-cloudflare.mjs",
     "test:secrets": "node tests/host/secrets.mjs",
     "test:outbound": "node tests/host/outbound.mjs && node tests/platforms/probe.mjs",
     "bench": "node bench/run.mjs",

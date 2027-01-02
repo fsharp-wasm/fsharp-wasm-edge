@@ -2,13 +2,16 @@
 // instance in memory between requests and persists the state in its own storage, so the module sees one consistent state without
 // a store round trip; the Worker in front serves the page and routes by room.
 // The module is imported precompiled (a WebAssembly.Module): it must be of the Exports string ABI (WASMGC_STRING_ABI=exports).
+import { DurableObject } from "cloudflare:workers";
 import wasm from "./GhostTodo.wasm";
 import { createServer, serveAsset } from "./runtime/server.js";
 import { durableObjectStore } from "./runtime/stores.js";
 import { assets } from "./runtime/assets.js";
 
-export class GhostTodo {
+// `extends DurableObject`: without it a Worker cannot call a method of the object (`tick` below): workerd refuses the call as not supporting RPC
+export class GhostTodo extends DurableObject {
   constructor(state, env) {
+    super(state, env);
     this.state = state;
     this.app = createServer({ module: wasm, hostName: "cloudflare-workers", store: durableObjectStore(state.storage), secretKeys: env.FW_SECRET_KEYS });
   }
