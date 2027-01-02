@@ -49,6 +49,9 @@ r = await call(app, "POST", "/hooks/orders", order, { "x-request-id": "7" });
 check("a webhook runs the flow", r.status === 200 && r.text.includes('"trigger":1'), `${r.status} ${r.text}`);
 app = instance(); // another instance: what it knows is what the store holds
 r = await call(app, "GET", "/api/runs?flow=1");
+check("the list of runs is light: no payloads", r.status === 200 && r.text.includes("epoch") && !r.text.includes("total"), r.text);
+const listed = JSON.parse(r.text);
+r = await call(app, "GET", `/api/run?flow=1&epoch=${listed[0].epoch}`);
 check("the run is in the history, with what the formula worked out", r.status === 200 && r.text.includes("total") && r.text.includes("10"), r.text);
 r = await call(app, "POST", "/hooks/orders", order, { "x-request-id": "7" });
 check("the same delivery again is accepted", r.status === 200, `${r.status} ${r.text}`);
@@ -83,8 +86,10 @@ check("a flow with an HTTP step is published", r.status === 200, `${r.status} ${
 r = await call(waiter, "POST", "/hooks/crm", JSON.stringify({ order: 1 }), { "x-request-id": "1" });
 check("the webhook is answered once the service it called has answered", r.status === 200 && r.text.includes('"outcome":"ran"'), `${r.status} ${r.text}`);
 check("the host sent the request, with the credential as a bearer token, and again after a 503", asked.length === 2 && asked.every((a) => a.url === "https://crm.example/orders" && a.headers.authorization === "Bearer s3cret" && a.method === "POST"), JSON.stringify(asked));
-r = await call(waiter, "GET", "/api/runs?flow=3");
+r = await call(waiter, "GET", "/api/run?flow=3&epoch=1");
 check("the history holds what the service answered, and no secret", r.text.includes("42") && !r.text.includes("s3cret"), r.text);
+r = await call(waiter, "GET", "/api/runs?flow=3");
+check("nor does the list", !r.text.includes("s3cret"), r.text);
 answers = [404];
 r = await call(waiter, "POST", "/hooks/crm", JSON.stringify({ order: 2 }), { "x-request-id": "2" });
 check("a refusal of the service is kept, and the webhook is answered", r.status === 200 && r.text.includes('"outcome":"kept something"'), `${r.status} ${r.text}`);
