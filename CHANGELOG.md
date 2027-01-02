@@ -5,6 +5,9 @@ All notable changes to this repository are documented here (newest first).
 ## [Unreleased]
 
 ### Added
+- **A module can have secrets sealed** (2027-01-02, fsharp-wasm-core#57): the imports `secretSeal` and `secretOpen` (`host/runtime/secrets.js`: AES-256-GCM of Web Crypto, bound to a name; the format of
+  `FSharp.Wasm.Secrets`), answered through `resume`. The keys are the platform secret `FW_SECRET_KEYS`, which every adapter passes; without it both calls are refused. `tests/host/secrets.mjs` (5), and
+  the probe has 19 checks, identical on the 8 targets. No deployment has the secret yet.
 - **A module can have a signature checked** (2026-12-29, fsharp-wasm-auth#1): the import `verify` (RS256, ES256; a public key as a JWK), done by the platform's Web Crypto and answered through `resume`.
   `tests/platforms/probe.mjs` has 15 checks now, the published examples of RFC 7515 among them.
 - **A module can call out, and has random bytes** (2026-12-29, fsharp-wasm-backend#16): the imports `send`, `netStatus`, `netBody` and `randomHex`. The host sends once the call has returned and brings the

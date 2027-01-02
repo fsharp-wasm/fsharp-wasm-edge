@@ -42,6 +42,8 @@ jobs:
         run: node tests/host/shared-store.mjs
       - name: Requests a module sends (what a deployment restricts, the limits, a turn that lost its write)
         run: node tests/host/outbound.mjs
+      - name: Sealed secrets (the format shared with the .NET cipher, what does not open, the keys)
+        run: node tests/host/secrets.mjs
       - name: The diagnoses of a deployment that does not come up
         run: node tests/platforms/diagnose.mjs
       - name: Package the platforms

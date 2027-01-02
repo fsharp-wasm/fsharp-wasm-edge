@@ -7,6 +7,7 @@ import { assets } from "./runtime/assets.js";
 const app = createServer({
   module: await Bun.file(new URL("./GhostTodo.wasm", import.meta.url)).arrayBuffer(),
   hostName: "bun",
+  secretKeys: process.env.FW_SECRET_KEYS,
   store: process.env.STATE_FILE ? fileStore(process.env.STATE_FILE, fs) : memoryStore(),
   assets,
 });

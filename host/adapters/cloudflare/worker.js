@@ -8,9 +8,9 @@ import { durableObjectStore } from "./runtime/stores.js";
 import { assets } from "./runtime/assets.js";
 
 export class GhostTodo {
-  constructor(state) {
+  constructor(state, env) {
     this.state = state;
-    this.app = createServer({ module: wasm, hostName: "cloudflare-workers", store: durableObjectStore(state.storage) });
+    this.app = createServer({ module: wasm, hostName: "cloudflare-workers", store: durableObjectStore(state.storage), secretKeys: env.FW_SECRET_KEYS });
   }
   /** The clock moved (a cron trigger, see wrangler.toml): a module with a `tick` export runs what is due; one without is not asked.  A method of the object, not a path, so that nobody can call it by URL. */
   async tick() {

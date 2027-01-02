@@ -1,4 +1,4 @@
-// What a module can ask of its host beyond the request and the store — requests of its own, random bytes, signatures — checked the same way on every platform,
+// What a module can ask of its host beyond the request and the store — requests of its own, random bytes, signatures, sealed secrets — checked the same way on every platform,
 // and the answers compared.  The module is demos/probe of fsharp-wasm-backend, packaged into a directory of its own: dist/platforms is what gets deployed.
 //   node tests/platforms/probe.mjs [platform …]          PROBE_WASM names another module than fixtures/Probe.wasm
 import { execFileSync } from "node:child_process";
@@ -14,6 +14,7 @@ import { startUpstream } from "./upstream.mjs";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const dir = await mkdtemp(join(tmpdir(), "probe-platforms-"));
 process.env.PLATFORMS_DIR = join(dir, "packages");
+process.env.FW_SECRET_KEYS = `k1:${randomBytes(32).toString("base64")}`;
 execFileSync(process.execPath, [join(root, "build/package.mjs")], { stdio: "inherit", env: { ...process.env, GHOST_WASM: process.env.PROBE_WASM ?? join(root, "fixtures/Probe.wasm") } });
 const { targets } = await import("./targets.mjs");             // after PLATFORMS_DIR is set
 
@@ -57,6 +58,17 @@ async function scenario(send, upstream) {
     await ask(`${algorithm}: not over a changed text`, `${signed}A`, "false");
   }
   await step("an algorithm the host does not know", "verify", ["HS256", "{}", "a.b", "c2ln"], is("unreachable"));
+  // what is sealed differs with every call, so only the outcome is compared between the platforms
+  const post = async (path, ...lines) => (await send("POST", path, { body: lines.join("\n"), headers: { "content-type": "text/plain" } })).text;
+  const sealed = await post("seal", "tenant/crm", "token-grüße");
+  check("a secret is sealed: its key named, its value not there", /^s1\.k1\.[\w-]{16}\.[\w-]+$/.test(sealed) && !sealed.includes("token"), sealed);
+  const opened = await post("open", "tenant/crm", sealed);
+  check("and opens under its name", opened === "token-grüße", opened);
+  const moved = await post("open", "other/crm", sealed);
+  check("not under another name", moved === "refused the secret does not open", moved);
+  const cut = await post("open", "tenant/crm", sealed.slice(0, -2));
+  check("not when it was changed", cut === "refused the secret does not open", cut);
+  transcript.push(["secrets", opened, moved, cut]);
   await step("more requests than one exchange may send", "in-turn", Array.from({ length: 17 }, () => upstream.url("/echo/n")), (status) => status === 502);
   return { checks, transcript, count: 6 };
 }

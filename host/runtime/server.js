@@ -18,6 +18,8 @@
 //             __str_set: any engine with WebAssembly GC, including where modules are precompiled without builtins (Cloudflare
 //             Workers, Vercel Edge).  The core tells them apart by the imports of the module.
 
+import { sealer } from "./secrets.js";
+
 const BUILTINS = { builtins: ["js-string"] };
 export const MAX_BODY = 1 << 20;
 /** How many requests of its own a module may send for one incoming request. */
@@ -53,7 +55,7 @@ export const compileModule = (source) => {
 };
 
 // which host functions take strings, and which return one (the Exports ABI converts exactly these)
-const STRING_ARGS = { resHeader: [0, 1], resText: [0], storeGet: [0], storePut: [0, 1], storeDelete: [0], log: [0], send: [1, 2, 3, 4], verify: [1, 2, 3, 4] };
+const STRING_ARGS = { resHeader: [0, 1], resText: [0], storeGet: [0], storePut: [0, 1], storeDelete: [0], log: [0], send: [1, 2, 3, 4], verify: [1, 2, 3, 4], secretSeal: [1, 2], secretOpen: [1, 2] };
 const STRING_RESULTS = new Set(["reqMethod", "reqPath", "reqQuery", "reqHeaders", "reqBody", "storeGet", "hostName", "netBody", "randomHex"]);
 
 // the platform's fetch, called as a function of its own (a Worker refuses it as a method of something else)
@@ -120,6 +122,9 @@ async function verification({ algorithm, jwk, signed, signature }) {
   }
 }
 
+/** What a cryptographic call of the module gave, as `resume` delivers it: `{ status: 200, body }`; status 0 and the reason when it did not. */
+const outcome = (work) => work.then((body) => ({ status: 200, body }), (e) => ({ status: 0, body: String(e?.message ?? e) }));
+
 /**
  * The response to a GET for one of `assets` (a map path -> asset), or null.  An asset is one of
  *   { type, body }      text
@@ -153,8 +158,10 @@ export function serveAsset(assets, request, basePath = "") {
  * @param {(url: string, init: object) => Promise<Response>} [options.outbound]  what carries the requests the module sends; default the platform's `fetch`.  A deployment
  *                                   that restricts where its module may go passes one that does
  * @param {number}  [options.timeout]  milliseconds one such request may take
+ * @param {string}  [options.secretKeys]  the keys of `secrets.js` (every adapter passes FW_SECRET_KEYS); without them the module can neither seal nor open
  */
-export function createServer({ module, hostName, store, reload = false, assets = {}, basePath = "", blobs, outbound = platformFetch, timeout = 10_000 }) {
+export function createServer({ module, hostName, store, reload = false, assets = {}, basePath = "", blobs, outbound = platformFetch, timeout = 10_000, secretKeys }) {
+  const secrets = sealer(secretKeys);
   const compiled = compileModule(module);
   let current = null;
   const log = (m) => console.log(`[${hostName}] ${m}`);
@@ -188,6 +195,8 @@ export function createServer({ module, hostName, store, reload = false, assets =
     log,
     send: (id, verb, url, headers, body) => defer(id, () => answerTo(outbound, { verb, url, headers, body }, timeout)),
     verify: (id, algorithm, jwk, signed, signature) => defer(id, () => verification({ algorithm, jwk, signed, signature })),
+    secretSeal: (id, name, plain) => defer(id, () => outcome(secrets.seal(name, plain))),
+    secretOpen: (id, name, sealed) => defer(id, () => outcome(secrets.open(name, sealed))),
     netStatus: () => current.answer.status,
     netBody: () => current.answer.body,
     randomHex: (count) => Array.from(crypto.getRandomValues(new Uint8Array(count)), (b) => b.toString(16).padStart(2, "0")).join(""),

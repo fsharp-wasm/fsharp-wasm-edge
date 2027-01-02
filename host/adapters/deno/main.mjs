@@ -8,6 +8,7 @@ const kv = await Deno.openKv(Deno.env.get("DENO_KV_PATH") ?? undefined);
 const app = createServer({
   module: await Deno.readFile(new URL("./GhostTodo.wasm", import.meta.url)),
   hostName: "deno",
+  secretKeys: Deno.env.get("FW_SECRET_KEYS"),
   store: denoKvStore(kv, "ghost-todo"),
   // instances of a deployment share the KV: read the state again for every request
   reload: Deno.env.get("DENO_DEPLOYMENT_ID") !== undefined,

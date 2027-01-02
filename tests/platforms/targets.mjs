@@ -20,6 +20,9 @@ const exe = (name) => (tools && name !== "bun" ? join(tools, name) : name);
 // Vercel and Netlify keep the state in Redis (host/runtime/shared.js): the targets that do read where it is from their environment, and the runner gives each of them a room of its own.
 const storeEnv = (state) => (state.upstash ? { UPSTASH_REDIS_REST_URL: state.upstash.url, UPSTASH_REDIS_REST_TOKEN: state.upstash.token } : {});
 
+// the keys a deployment has as its secret; process targets and the handlers here read them from the environment they inherit
+const secretEnv = () => (process.env.FW_SECRET_KEYS ? { FW_SECRET_KEYS: process.env.FW_SECRET_KEYS } : {});
+
 const freePort = () => new Promise((resolve) => { const s = netServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -84,9 +87,10 @@ export const targets = [
       const mf = new Miniflare({
         compatibilityDate: "2025-01-01",
         modules: [
-          await mod("worker.js"), await mod("runtime/server.js"), await mod("runtime/stores.js"), await mod("runtime/assets.js"),
+          await mod("worker.js"), await mod("runtime/server.js"), await mod("runtime/secrets.js"), await mod("runtime/stores.js"), await mod("runtime/assets.js"),
           { type: "CompiledWasm", path: "GhostTodo.wasm", contents: await readFile(join(dir, "GhostTodo.wasm")) },
         ],
+        bindings: secretEnv(),
         durableObjects: { GHOST_TODO: { className: "GhostTodo", useSQLite: true } },
         durableObjectsPersist: join(state.dir, "cloudflare-do"),
         cache: false,
@@ -115,7 +119,7 @@ export const targets = [
       });
       const module = new WebAssembly.Module(await readFile(join(dir, "GhostTodo.wasm")));
       // the Edge Runtime has `process.env`: the environment of the project
-      const vm = new EdgeVM({ extend: (context) => { context.__WASM_MODULE = module; context.process = { env: storeEnv(state) }; return context; } });
+      const vm = new EdgeVM({ extend: (context) => { context.__WASM_MODULE = module; context.process = { env: { ...storeEnv(state), ...secretEnv() } }; return context; } });
       vm.evaluate(bundle.outputFiles[0].text);
       vm.evaluate(`globalThis.__call = async (method, url, headers, body) => {
         const res = await edge.default(new Request(url, { method, headers, body: body === null ? undefined : body }));

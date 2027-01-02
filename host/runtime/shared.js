@@ -54,7 +54,7 @@ export function sharedApp({ module, env, fetch: doFetch, assets = {}, ...options
     else {
       if (rooms.size >= MAX_ROOMS) rooms.delete(rooms.keys().next().value);
       const shared = upstashShared({ ...config, namespace: room, ttl: room === DEFAULT_ROOM ? 0 : ROOM_TTL_SECONDS, fetch: doFetch });
-      server = createServer({ ...options, module: compiled, reload: true, store: versionedStore(shared) });
+      server = createServer({ secretKeys: env("FW_SECRET_KEYS"), ...options, module: compiled, reload: true, store: versionedStore(shared) });
     }
     rooms.set(room, server);
     return server;

@@ -117,6 +117,12 @@ node tests/platforms/live.mjs cloudflare=https://ghost-todo.<subdomain>.workers.
 | `the room already has state` | the scenario found todos in a room it just made up: a clash of two runs at once, or a leftover; run it again |
 | `answers differently from …` | the same module gave different bytes on two platforms: a real finding, with the first differing step |
 
+## Secret keys (a module that seals)
+
+A module that stores secrets (`Host.seal`) needs the keys as a secret of the platform, set there by the maintainer and never in the repository: `FW_SECRET_KEYS="k1:<openssl rand -base64 32>"`
+(Cloudflare: `wrangler secret put FW_SECRET_KEYS`; Vercel, Netlify: an environment variable; Node, Bun, Deno: the process environment). Without it the module runs, and sealing and opening are refused.
+A lost key is lost data. Rotation and what the sealing does not protect against: fsharp-wasm-core `docs/sealing.md`.
+
 ## Shared state (Vercel, Netlify)
 
 On Cloudflare one Durable Object is the state of a room: it lives in one place, so requests meet one after the other. Vercel and Netlify give that to nobody: a request may reach any instance, an

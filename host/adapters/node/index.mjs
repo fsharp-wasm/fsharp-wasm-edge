@@ -9,6 +9,7 @@ import { serveNode } from "./runtime/node.js";
 const app = createServer({
   module: await fs.readFile(new URL("./GhostTodo.wasm", import.meta.url)),
   hostName: "node",
+  secretKeys: process.env.FW_SECRET_KEYS,
   store: process.env.STATE_FILE ? fileStore(process.env.STATE_FILE, fs) : memoryStore(),
   assets,
 });
