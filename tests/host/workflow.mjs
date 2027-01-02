@@ -96,6 +96,16 @@ check("an expired token: 401", (await bare("GET", "/api/flows", mint("admin", { 
 check("a role opens its routes: flows.read may read", (await bare("GET", "/api/flows", mint("flows.read"))) === 200);
 check("and not others: flows.read may not publish", (await bare("PUT", "/api/flows/9", mint("flows.read"))) === 403);
 check("hooks.call may call a webhook and not move the clock", (await bare("POST", "/hooks/nothing", mint("hooks.call"))) === 200 && (await bare("POST", "/api/tick", mint("hooks.call"))) === 403);
+// ---- credentials: names only; the value is written once and never read back --------------------------------------------------------------------------------------------------
+const VALUE = "CRED-VALUE-9f8e7d6c5b4a";
+const put = await call(app, "PUT", "/api/credentials/mail", JSON.stringify({ value: VALUE }));
+check("a credential is saved by name", put.status === 200 && !put.text.includes(VALUE), put.text);
+const names = await call(app, "GET", "/api/credentials");
+check("the names are listed and the value is not", names.status === 200 && names.text.includes("mail") && !names.text.includes(VALUE), names.text);
+const everywhere = [await call(app, "GET", "/api/flows"), await call(app, "GET", "/api/runs?flow=1"), await call(app, "GET", "/api/processes")];
+check("the value is in no other answer of the service", everywhere.every((r) => !r.text.includes(VALUE)));
+check("a role that publishes flows may not save a credential", (await bare("PUT", "/api/credentials/x", mint("flows.write"))) === 403);
+check("a credential is removed, and what is not there is not found", (await call(app, "DELETE", "/api/credentials/mail")).status === 200 && (await call(app, "DELETE", "/api/credentials/mail")).status === 404);
 // a host without a key lets nothing through
 const keyless = createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(memoryShared()) });
 const keylessStatus = async (url, token) => (await keyless.fetch(new Request(`http://x${url}`, { headers: { authorization: `Bearer ${token}` } }))).status;
