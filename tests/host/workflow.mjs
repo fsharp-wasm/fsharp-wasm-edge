@@ -32,8 +32,10 @@ const flow = JSON.stringify({
 });
 
 const shared = memoryShared();
+// the host's keys for sealing (core#57): 32 bytes; the module never sees them
+const SEAL_KEYS = `k1:${Buffer.alloc(32, 7).toString("base64")}`;
 await shared.commit("0", { "secret/jwt-key": KEY }, []);
-const instance = () => createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(shared) });
+const instance = () => createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(shared), secretKeys: SEAL_KEYS });
 let app = instance();
 
 let r = await call(app, "GET", "/healthz");
@@ -70,8 +72,12 @@ const crmFlow = JSON.stringify({
   wires: [{ id: 10, from: 1, out: "out", to: 2, in: "in" }, { id: 11, from: 2, out: "out", to: 3, in: "in" }, { id: 12, from: 2, out: "dead", to: 4, in: "in" }],
 });
 const world = memoryShared();
-await world.commit("0", { "secret/crm": "s3cret", "secret/jwt-key": KEY }, []);
-const waiter = createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(world), outbound });
+await world.commit("0", { "secret/jwt-key": KEY }, []);
+const waiter = createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(world), outbound, secretKeys: SEAL_KEYS });
+r = await call(waiter, "PUT", "/api/credentials/crm", JSON.stringify({ value: "s3cret" }));
+check("a credential is sealed by the host when it is saved", r.status === 200 && !r.text.includes("s3cret"), `${r.status} ${r.text}`);
+const stored = Object.values((await world.read("")).entries ?? {}).join("\n");
+check("the store holds the sealed text and not the value", stored.includes("s1.k1.") && !stored.includes("s3cret"), stored.slice(0, 200));
 r = await call(waiter, "PUT", "/api/flows/3?name=crm", crmFlow);
 check("a flow with an HTTP step is published", r.status === 200, `${r.status} ${r.text}`);
 r = await call(waiter, "POST", "/hooks/crm", JSON.stringify({ order: 1 }), { "x-request-id": "1" });
@@ -82,6 +88,21 @@ check("the history holds what the service answered, and no secret", r.text.inclu
 answers = [404];
 r = await call(waiter, "POST", "/hooks/crm", JSON.stringify({ order: 2 }), { "x-request-id": "2" });
 check("a refusal of the service is kept, and the webhook is answered", r.status === 200 && r.text.includes('"outcome":"kept something"'), `${r.status} ${r.text}`);
+// a value that was put in the store plain is not sent: it does not open, and the request does not leave
+const plainWorld = memoryShared();
+await plainWorld.commit("0", { "secret/crm": "s3cret", "secret/jwt-key": KEY }, []);
+asked.length = 0;
+const plainHost = createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(plainWorld), outbound, secretKeys: SEAL_KEYS });
+await call(plainHost, "PUT", "/api/flows/3?name=crm", crmFlow);
+r = await call(plainHost, "POST", "/hooks/crm", JSON.stringify({ order: 3 }), { "x-request-id": "3" });
+check("a credential that is not sealed is not sent, and the run says so without the value", asked.length === 0 && r.status === 200 && !r.text.includes("s3cret"), `${asked.length} ${r.status} ${r.text}`);
+// a host without keys cannot seal: a credential is refused, never kept plain
+const unkeyedWorld = memoryShared();
+await unkeyedWorld.commit("0", { "secret/jwt-key": KEY }, []);
+const unkeyed = createServer({ module: wasm, hostName: "test", reload: true, store: versionedStore(unkeyedWorld) });
+r = await call(unkeyed, "PUT", "/api/credentials/crm", JSON.stringify({ value: "s3cret" }));
+const kept = Object.values((await unkeyedWorld.read("")).entries ?? {}).join("\n");
+check("without keys a credential is refused (503), and nothing is stored", r.status === 503 && !kept.includes("s3cret") && !kept.includes("secret/crm"), `${r.status} ${r.text}`);
 
 // ---- the guard: every route but the health check asks for a token of the service's own ---------------------------------------------------------------------------------------------
 const bare = async (method, url, token) => {
